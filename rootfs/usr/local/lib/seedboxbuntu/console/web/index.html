@@ -474,6 +474,21 @@
   <section id="view-aggregator" class="view hidden">
     <header class="page-head"><div><h1>Agrégateur</h1><p class="sub">Les nouveautés de vos indexeurs (Prowlarr, Jackett, sources Torznab) regroupées par œuvre : un film ou une série n’apparaît qu’une fois, avec toutes ses versions. Un clic envoie le torrent choisi à qBittorrent.</p></div><div class="actions"><button id="agg-sync" class="btn primary" type="button">Collecter maintenant</button></div></header>
     <p id="agg-state" class="notice info"></p>
+    <div class="card" id="agg-search-card">
+      <h2 id="agg-search-title">Rechercher sur tous les trackers</h2>
+      <p class="muted small">Interroge en même temps toutes les sources actives (Prowlarr, Jackett, flux Torznab), sans limite d’âge. Les résultats rejoignent le catalogue et s’envoient à qBittorrent d’un clic.</p>
+      <form id="agg-search-form" class="row filters" role="search" aria-labelledby="agg-search-title">
+        <label class="agg-search-q">Titre recherché<input id="agg-search-q" name="q" type="search" minlength="2" maxlength="100" required autocomplete="off" spellcheck="false" placeholder="Dune 2021, The Office S02…"></label>
+        <label>Catégorie<select id="agg-search-cat" name="category"><option value="">Toutes</option><option value="films">Films</option><option value="series">Séries</option><option value="musique">Musique</option><option value="livres">Livres</option><option value="jeux">Jeux</option><option value="logiciels">Logiciels</option></select></label>
+        <button id="agg-search-go" class="btn primary" type="submit">Rechercher</button>
+      </form>
+      <div id="agg-search-state" class="small muted" role="status"></div>
+      <div id="agg-search-errors" class="notice warn hidden"></div>
+      <div id="agg-search-wrap" class="table-wrap hidden" tabindex="0" role="region" aria-label="Résultats de la recherche"><table>
+        <thead><tr><th>Torrent</th><th>Tracker</th><th>Taille</th><th>Seeders / leechers</th><th>Publié</th><th></th></tr></thead>
+        <tbody id="agg-search-results"></tbody>
+      </table></div>
+    </div>
     <div class="card" id="agg-picks-card">
       <div class="card-head"><h2>Pour faire monter le ratio</h2><button id="agg-picks-refresh" class="btn" type="button">Actualiser</button></div>
       <p class="muted small">Les 10 torrents récents avec le plus de téléchargeurs par rapport aux seeders : arriver tôt sur un torrent très demandé est ce qui fait envoyer le plus. Aucune garantie, mais c’est la meilleure chance. Les torrents déjà envoyés sont exclus.</p>

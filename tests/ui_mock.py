@@ -415,6 +415,11 @@ class H(http.server.BaseHTTPRequestHandler):
             {"id": "seerr-sonarr", "title": "Seerr → Sonarr", "state": "warn", "detail": "Seerr n'a aucun serveur Sonarr : les demandes ne partiront pas.", "hint": ""}]})
         if self.path.endswith(("/api/bans/unban", "/api/bans/unban-all", "/api/bans/ban", "/api/bans/ignore", "/api/bans/unignore", "/api/bans/settings")):
             return self.send(200, route("/api/bans", {}, self.role, self.prefs))
+        if self.path.endswith("/api/aggregator/search"):
+            return self.send(200, {"q": "dune", "category": "", "sources": 2, "total": 3, "errors": ["Jackett : HTTP 502"], "results": [
+                {"id": 41, "torrent_title": "Dune.2021.MULTi.2160p.UHD.BluRay.x265-DEMO", "work": "Dune (2021)", "tracker": "tk.tr4ker.net", "category": "films", "quality": "4K", "size": 24 << 30, "seeders": 87, "leechers": 4, "published": 1700000000, "details": "https://tracker.exemple/t/41", "sent": False},
+                {"id": 42, "torrent_title": "Dune.2021.MULTi.1080p.WEB.H264-DEMO", "work": "Dune (2021)", "tracker": "C411", "category": "films", "quality": "FHD", "size": 6 << 30, "seeders": 45, "leechers": 2, "published": 1690000000, "details": "", "sent": True},
+                {"id": 43, "torrent_title": "Dune.Part.Two.2024.MULTi.1080p.BluRay.x264-DEMO", "work": "Dune : Deuxième partie (2024)", "tracker": "V3X", "category": "films", "quality": "FHD", "size": 11 << 30, "seeders": 31, "leechers": 9, "published": 1720000000, "details": "", "sent": False}]})
         if self.path.endswith("/api/aggregator/send"): return self.send(200, {"state": "envoye", "message": "envoyé à qBittorrent", "title": "Matrix 1999 2160p UHD"})
         if self.path.endswith("/api/aggregator/source/test"): return self.send(200, {"count": 12, "trackers": ["Tracker A", "Tracker B"], "sample": "Dune"})
         if self.path.endswith(("/api/aggregator/settings", "/api/aggregator/source/add", "/api/aggregator/source/remove", "/api/aggregator/source/toggle")): return self.send(200, route("/api/aggregator", {}, self.role, self.prefs))

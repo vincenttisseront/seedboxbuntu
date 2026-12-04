@@ -433,5 +433,36 @@ got = [p["title"] for p in agg.picks(10, now=pick_now)]
 check("suggestions : récent, très demandé, peu de seeders en tête ; vieux, saturé, sans demande, trop gros ou déjà envoyé exclus ou après",
       got[0] == "Très demandé" and "Sans téléchargeur" not in got and "Trop gros" not in got and "Déjà envoyé" not in got and "Demandé mais vieux" not in got, str(got))
 
+# --- recherche sur tous les trackers ----------------------------------------------------------------
+def _item(guid, title, seeders, published):
+    return {"guid": guid, "details": f"https://tracker.exemple/{guid}", "title": title, "tracker": "tk", "size": 5 << 30, "seeders": seeders,
+            "leechers": 1, "grabs": 0, "published": published, "link": f"https://tracker.exemple/dl/{guid}", "magnet": "", "infohash": ""}
+_calls = []
+def _fetch(source, cats, limit, timeout=90, text=""):
+    _calls.append((source["id"], text, tuple(cats)))
+    if source["id"] == "panne":
+        raise ctl.SeedboxError("Panne : HTTP 502")
+    return [_item(f"{source['id']}-1", "Dune.2021.MULTi.1080p.WEB.H264-GRP", 12, 1_500_000_000),
+            _item(f"{source['id']}-2", "Dune.2021.MULTi.2160p.UHD.BluRay.x265-GRP", 80, 1_400_000_000)]
+_real_sources, _real_fetch = agg.sources, agg.fetch
+agg.sources = lambda: [{"id": "src1", "name": "Source 1", "type": "torznab", "enabled": True}, {"id": "panne", "name": "Panne", "type": "torznab", "enabled": True},
+                       {"id": "off", "name": "Coupée", "type": "torznab", "enabled": False}]
+agg.fetch = _fetch
+try:
+    found = agg.search("  dune   2021 ", "films", now=2_000_000_000)
+    short = None
+    try:
+        agg.search("d")
+    except ctl.SeedboxError as error:
+        short = str(error)
+finally:
+    agg.sources, agg.fetch = _real_sources, _real_fetch
+check("recherche : mots transmis à chaque source active, catégorie respectée, sources coupées ignorées",
+      sorted(c[0] for c in _calls) == ["panne", "src1"] and all(c[1] == "dune 2021" and c[2] == ("2000",) for c in _calls), str(_calls))
+check("recherche : résultats sans limite d'âge, triés par seeders, envoyables (id du catalogue), source en échec signalée",
+      [r["seeders"] for r in found["results"]] == [80, 12] and all(r["id"] for r in found["results"]) and found["errors"] == ["Panne : HTTP 502"]
+      and found["results"][0]["details"].startswith("https://") and found["results"][0]["sent"] is False, str(found)[:300])
+check("recherche : moins de 2 caractères refusé", short is not None)
+
 print(f"échecs : {bad}")
 sys.exit(1 if bad else 0)

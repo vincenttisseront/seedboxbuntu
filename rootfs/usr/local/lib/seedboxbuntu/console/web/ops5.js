@@ -505,6 +505,57 @@ async function aggRemove(source) {
   try { await api('/api/aggregator/source/remove', { id: source.id }); toast('ok', 'Source retirée.'); await loadAggregator(); } catch (error) { showError(error); }
 }
 
+// Recherche sur tous les trackers : une requête à toutes les sources actives, résultats triés par seeders
+function aggSearchRow(v) {
+  const send = v.sent ? pill('envoyé', 'ok') : el('button', { class: 'btn sm primary', type: 'button', title: v.torrent_title }, 'Envoyer');
+  if (!v.sent) {
+    send.addEventListener('click', async () => {
+      send.disabled = true;
+      try {
+        const result = await api('/api/aggregator/send', { id: v.id });
+        toast(result.state === 'envoye' ? 'ok' : 'info', `${result.title} : ${result.message}.`);
+        send.replaceWith(pill('envoyé', 'ok'));
+      } catch (error) { send.disabled = false; showError(error); }
+    });
+  }
+  // data-label : libellé de colonne affiché devant la valeur quand le tableau s'empile (téléphone)
+  const t = window.tr || ((text) => text);
+  return el('tr', {},
+    el('td', { class: 'agg-name' }, el('div', { class: 'no-i18n' }, v.torrent_title), el('div', { class: 'muted small' }, `${v.quality} · ${v.work}`)),
+    el('td', { class: 'no-i18n', 'data-label': t('Tracker') }, v.tracker), el('td', { 'data-label': t('Taille') }, v.size ? fmtSize(v.size) : '-'),
+    el('td', { 'data-label': t('Seeders / leechers') }, `${fmtNumber(v.seeders, 0)} / ${fmtNumber(v.leechers, 0)}`),
+    el('td', { 'data-label': t('Publié') }, v.published ? fmtDateTime(v.published) : '-'), el('td', { class: 'agg-actions' }, send, aggPageLink(v)));
+}
+
+async function aggSearch(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const q = form.q.value.trim();
+  const state = $('agg-search-state');
+  if (q.length < 2) { state.textContent = 'Tapez au moins 2 caractères.'; form.q.focus(); return; }
+  const go = $('agg-search-go');
+  go.disabled = true;
+  $('agg-search-card').setAttribute('aria-busy', 'true');
+  state.replaceChildren(stateBlock('loading', `Recherche de « ${q} » sur toutes les sources…`));
+  try {
+    const data = await api('/api/aggregator/search', { q, category: form.category.value });
+    const errors = $('agg-search-errors');
+    errors.replaceChildren(...data.errors.map((e) => el('div', {}, e)));
+    errors.classList.toggle('hidden', !data.errors.length);
+    $('agg-search-results').replaceChildren(...(data.results.length ? data.results.map(aggSearchRow)
+      : [emptyRow(6, data.note || `Aucun résultat pour « ${data.q} ». Essayez moins de mots, ou une autre catégorie.`)]));
+    $('agg-search-wrap').classList.remove('hidden');
+    state.textContent = data.results.length
+      ? `${fmtNumber(data.results.length, 0)} résultat(s) pour « ${data.q} » sur ${fmtNumber(data.sources, 0)} source(s)${data.total > data.results.length ? ` (les ${fmtNumber(data.results.length, 0)} plus seedés sur ${fmtNumber(data.total, 0)})` : ''}.`
+      : '';
+  } catch (error) {
+    state.textContent = `Recherche impossible : ${error.message}`;
+  } finally {
+    go.disabled = false;
+    $('agg-search-card').removeAttribute('aria-busy');
+  }
+}
+
 async function loadAggPicks() {
   const data = await api('/api/aggregator/picks');
   $('agg-picks').replaceChildren(...(data.picks.length ? data.picks.map((p) => {
@@ -576,6 +627,7 @@ async function addAggSource(event) {
 }
 
 function initAggregator() {
+  $('agg-search-form').addEventListener('submit', aggSearch);
   $('agg-picks-refresh').addEventListener('click', () => loadAggPicks().catch(showError));
   $('agg-sync').addEventListener('click', () => runJob('/api/aggregator/sync', {}, () => loadAggregator().catch(showError)));
   $('agg-form').addEventListener('submit', (event) => { event.preventDefault(); aggState.page = 1; loadAggCatalogue().catch(showError); });

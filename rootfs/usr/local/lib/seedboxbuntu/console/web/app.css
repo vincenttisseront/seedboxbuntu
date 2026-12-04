@@ -155,6 +155,7 @@ label.check{display:flex;align-items:center;color:var(--text);font-size:var(--fs
 .filters{align-items:flex-end;gap:10px var(--sp-3)}
 .filters label{margin:0;min-width:130px;flex:1 1 150px}
 .filters label.check{flex:0 0 auto;padding-bottom:9px}
+.filters label.agg-search-q{flex:3 1 280px}
 .filters .btn{flex:0 0 auto}
 .filters input,.filters select{height:40px}
 .more{justify-content:space-between;margin-top:10px}
@@ -435,6 +436,15 @@ body.kiosk .ov-grid{grid-template-columns:1fr}
 }
 @media (max-width:700px){
   .table-wrap table{min-width:560px}
+  /* résultats de recherche : une ligne empilée par torrent, le nom en entier */
+  #agg-search-wrap table{min-width:0}
+  #agg-search-wrap thead{display:none}
+  #agg-search-wrap tr{display:flex;flex-wrap:wrap;gap:4px var(--sp-4);padding:var(--sp-3) 0;border-bottom:1px solid var(--line)}
+  #agg-search-wrap td{border:0;padding:0;font-size:var(--fs-sm)}
+  #agg-search-wrap td.agg-name{flex:1 1 100%;font-size:var(--fs-base);overflow-wrap:anywhere}
+  #agg-search-wrap td[data-label]::before{content:attr(data-label) " ";color:var(--muted)}
+  #agg-search-wrap td.agg-actions{flex:1 1 100%;padding-top:var(--sp-1)}
+  #agg-search-wrap tr.state-row{display:table-row}
 }
 @media (max-width:560px){
   .card{padding:var(--sp-4)}

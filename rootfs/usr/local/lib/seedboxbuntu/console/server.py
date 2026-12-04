@@ -777,6 +777,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if only and not re.fullmatch(r"[a-z0-9-]{1,40}", only):
                     raise ctl.SeedboxError("source inconnue")
                 return self.send_json({"job": start_job("Collecte de l'agrégateur", ["aggregator", "sync"] + (["--only", only] if only else []))})
+            if path == "/api/aggregator/search":
+                return self.send_json(module.search(str(data.get("q", ""))[:100], str(data.get("category", ""))[:20]))
             if path == "/api/aggregator/send":
                 return self.send_json(module.send(int(data.get("id", 0))))
             if path == "/api/aggregator/settings":

@@ -385,10 +385,12 @@ def parse_prowlarr(text, label):
     return out
 
 
-def torznab_url(source, cats, limit):
+def torznab_url(source, cats, limit, text=""):
     parts = urllib.parse.urlsplit(source["url"])
     query = dict(urllib.parse.parse_qsl(parts.query))
     query.update({"t": "search", "limit": str(limit)})
+    if text:
+        query["q"] = text
     if cats:
         query["cat"] = ",".join(cats)
     if source.get("key") and "apikey" not in query:
@@ -396,20 +398,20 @@ def torznab_url(source, cats, limit):
     return urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, urllib.parse.urlencode(query), ""))
 
 
-def fetch(source, cats, limit, timeout=90):
-    """Une requête (une série de catégories) à une source ; liste de torrents bruts."""
+def fetch(source, cats, limit, timeout=90, text=""):
+    """Une requête (une série de catégories, et des mots recherchés) à une source ; liste de torrents bruts."""
     if source["type"] == "prowlarr":
         base = ctl.svc(source["container"], source["port"]) + ctl.BASE_PATHS.get("prowlarr", "/prowlarr")
-        query = [("query", ""), ("type", "search"), ("limit", limit), ("apikey", source["key"])] + [("categories", c) for c in cats]
+        query = [("query", text), ("type", "search"), ("limit", limit), ("apikey", source["key"])] + [("categories", c) for c in cats]
         reply = call("GET", base + "/api/v1/search?" + urllib.parse.urlencode(query), {"Accept": "application/json"}, None, timeout)
         if reply.status != 200:
             raise ctl.SeedboxError(f"{source['name']} : HTTP {reply.status}")
         return parse_prowlarr(reply.body.decode("utf-8", "replace"), source["name"])
     if source["type"] == "jackett":
         base = ctl.svc(source["container"], source["port"]) + ctl.BASE_PATHS.get("jackett", "/jackett")
-        url = torznab_url({"url": base + "/api/v2.0/indexers/all/results/torznab/api", "key": source["key"]}, cats, limit)
+        url = torznab_url({"url": base + "/api/v2.0/indexers/all/results/torznab/api", "key": source["key"]}, cats, limit, text)
     else:
-        url = torznab_url(source, cats, limit)
+        url = torznab_url(source, cats, limit, text)
     reply = call("GET", url, {"Accept": "application/xml, text/xml"}, None, timeout)
     if reply.status != 200:
         raise ctl.SeedboxError(f"{source['name']} : HTTP {reply.status}")
@@ -782,6 +784,64 @@ def catalogue(period="24h", category="", q="", tracker="", quality="", sort="pub
                 "categories": [{"id": c, "label": P.CATEGORY_LABELS[c]} for c in P.CATEGORIES]}
     finally:
         con.close()
+
+
+# ---------------------------------------------------------------------------------------------------------------
+#  Recherche sur tous les trackers
+# ---------------------------------------------------------------------------------------------------------------
+SEARCH_LIMIT = 100
+SEARCH_TIMEOUT = 40
+
+
+def search(text, category="", now=None, timeout=SEARCH_TIMEOUT):
+    """Cherche des mots sur toutes les sources actives (Prowlarr, Jackett, flux Torznab), en parallèle.
+    Les résultats sont rangés dans le catalogue (sans limite d'âge), pour être envoyés à qBittorrent comme les autres ;
+    une collecte ultérieure retire les plus anciens selon la durée de conservation. Les sources en échec sont signalées."""
+    import concurrent.futures
+    text = " ".join(str(text or "").split())[:100]
+    if len(text) < 2:
+        raise ctl.SeedboxError("tapez au moins 2 caractères")
+    groups = dict(GROUPS)
+    if category and category not in groups:
+        raise ctl.SeedboxError("catégorie inconnue")
+    cats = list(groups[category]) if category else [c for _label, cs in GROUPS for c in cs]
+    now = int(time.time() if now is None else now)
+    chosen = [s for s in sources() if s["enabled"]]
+    if not chosen:
+        return {"q": text, "results": [], "errors": [], "sources": 0, "note": "aucune source active : activez Prowlarr, Jackett ou ajoutez une source Torznab"}
+    found, errors = {}, []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(chosen)) as pool:
+        jobs = {pool.submit(fetch, s, cats, SEARCH_LIMIT, timeout, text): s for s in chosen}
+        for job in concurrent.futures.as_completed(jobs):
+            source = jobs[job]
+            try:
+                found[source["id"]] = job.result()
+            except (ctl.SeedboxError, OSError, http.client.HTTPException, ValueError) as error:
+                message = str(error)[:120]
+                errors.append(message if message.startswith(source["name"]) else f"{source['name']} : {message}")
+    con = connect()
+    try:
+        index = Index(con)
+        keys = []
+        with con:
+            for source_id, items in found.items():
+                _got, _added, _skipped, touched = ingest(con, items, source_id, now, index, cutoff=0)
+                refresh_works(con, touched)
+                keys += [(source_id, item["guid"]) for item in items]
+        done = {r["ref"]: r["state"] for r in con.execute("SELECT ref, state FROM sent")}
+        rows = []
+        for source_id, guid in dict.fromkeys(keys):
+            row = con.execute("SELECT t.*, w.title AS work_title FROM torrents t JOIN works w ON w.id = t.work_id WHERE t.source = ? AND t.guid = ?",
+                              (source_id, guid)).fetchone()
+            if row:
+                rows.append(row)
+    finally:
+        con.close()
+    rows.sort(key=lambda r: (-r["seeders"], -(r["published"] or 0)))
+    results = [{"id": r["id"], "torrent_title": r["title"], "work": r["work_title"], "tracker": r["tracker"], "category": r["category"],
+                "quality": r["bucket"], "size": r["size"], "seeders": r["seeders"], "leechers": r["leechers"], "published": r["published"],
+                "details": r["details"] or "", "sent": r["ref"] in done} for r in rows[:200]]
+    return {"q": text, "category": category, "results": results, "errors": sorted(errors), "sources": len(chosen), "total": len(rows)}
 
 
 # ---------------------------------------------------------------------------------------------------------------
