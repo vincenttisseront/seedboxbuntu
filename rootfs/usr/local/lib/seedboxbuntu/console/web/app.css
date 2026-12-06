@@ -502,3 +502,25 @@ td.num{text-align:right;white-space:nowrap}
 .appbar a[aria-current]{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--c)}
 body.kiosk .appbar{display:none!important}
 @media (max-width:900px){.appbar{position:static;margin:calc(-1*var(--sp-4)) calc(-1*var(--sp-3)) var(--sp-3);padding:6px var(--sp-3)}}
+
+/* État des trackers : une tuile par tracker, avec le ratio lu sur le site et la disponibilité sur 24 h */
+.trk-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr));gap:var(--sp-4)}
+.trk{display:flex;flex-direction:column;gap:var(--sp-3);min-width:0;padding:var(--sp-4);background:var(--panel2);border:1px solid var(--line);border-radius:var(--r)}
+.trk.warn{border-color:var(--warn)}.trk.err{border-color:var(--err)}
+.trk-head{display:flex;justify-content:space-between;align-items:flex-start;gap:var(--sp-2)}
+.trk h3{margin:0;font:600 var(--fs-md)/1.3 var(--font);letter-spacing:-.01em;overflow-wrap:anywhere}
+.trk-ratio{display:flex;align-items:baseline;gap:var(--sp-3);flex-wrap:wrap}
+.trk-ratio strong{font:600 var(--fs-xl)/1 var(--font);letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.trk-ratio.est strong{color:var(--muted)}
+.trk-kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px var(--sp-3);margin:0;font-size:var(--fs-sm)}
+.trk-kv dt{color:var(--muted)}
+.trk-kv dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+.trk-note,.trk-err{margin:0;font-size:var(--fs-sm)}
+.trk-note{color:var(--muted)}.trk-err{color:var(--err)}
+.trk-up{color:var(--ok)}.trk-down{color:var(--err)}
+.trk-strip{display:grid;grid-template-columns:repeat(48,minmax(0,1fr));gap:2px;height:22px;align-items:end}
+.trk-strip i{display:block;height:100%;border-radius:2px;background:var(--ok)}
+.trk-strip i.d{background:var(--err)}
+.trk-strip i.n{height:30%;background:var(--line2)}
+.trk-axis{display:flex;justify-content:space-between;margin-top:calc(var(--sp-1)*-1);font-size:var(--fs-xs);color:var(--muted)}
+.trk-foot{display:flex;flex-wrap:wrap;gap:var(--sp-2);margin-top:auto}

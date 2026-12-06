@@ -80,6 +80,25 @@ def route(p, q, role="admin", PREFS=None):
         {"tracker": "tracker-a", "torrents": 214, "uploaded": 4.2e12, "downloaded": 1.1e12, "ratio": 3.82, "goal": 1.0, "status": "ok", "missing": 0, "week_up": 8e10, "week_down": 1e10},
         {"tracker": "tracker-b", "torrents": 12, "uploaded": 3e10, "downloaded": 4e10, "ratio": 0.75, "goal": 1.0, "status": "below", "missing": 1e10, "week_up": 1e9, "week_down": 2e9},
         {"tracker": "tracker-c", "torrents": 2, "uploaded": 1e8, "downloaded": 2e8, "ratio": 0.5, "goal": None, "status": "none", "missing": 0, "week_up": 0, "week_down": 0}]}
+    if p == "/api/trackerlive":
+        def strip(downs): return "".join("d" if i in downs else "n" if i < 3 else "u" for i in range(48))
+        kinds = [{"id": "tr4ker", "label": "tr4ker : identifiant et mot de passe", "origin": "https://tr4ker.net", "fields": ["username", "password"], "secret_label": "", "help": "La console ouvre la session elle-même et la renouvelle. Si le site demande un code de double authentification, la lecture est impossible : désactivez-le pour ce compte."},
+                 {"id": "c411", "label": "C411 : cookie de session", "origin": "https://c411.org", "fields": ["secret"], "secret_label": "Cookie de session", "help": "Dans votre navigateur connecté au site : F12, onglet Réseau, cliquez une requête vers le site, copiez la valeur de l'en-tête « Cookie »."},
+                 {"id": "unit3d", "label": "UNIT3D : jeton d'API", "origin": "", "fields": ["secret"], "secret_label": "Jeton d'API", "help": "Adresse du site (https://…). Le jeton se trouve dans les paramètres de votre profil sur le site."}]
+        site = lambda state, ms, downs=(), since=now - 7200, msg="": {"state": state, "ms": ms, "code": 200 if state == "up" else None, "msg": msg, "protected": False, "at": now - 400, "since": since, "uptime24": 100 - 2 * len(downs), "strip": strip(downs)}
+        return {"updated": now - 400, "every": 900, "now": now, "kinds": kinds, "trackers": [
+            {"keyword": "tr4ker", "name": "TR4KER", "private": True, "url": "https://tr4ker.net", "kind": "tr4ker", "origin": "https://tr4ker.net", "username": "moi", "configured": True,
+             "ratio": {"value": 2.41, "source": "tracker", "uploaded": 1.2e12, "downloaded": 5.0e11, "at": now - 400, "delta24": 0.03, "error": "", "error_kind": "", "expires": None, "qbit": 1.97},
+             "site": site("up", 142), "announce": {"working": 14, "failing": 0, "msg": ""}, "suspended": "", "status": "ok", "label": "En ligne"},
+            {"keyword": "c411", "name": "C411", "private": True, "url": "https://c411.org", "kind": "c411", "origin": "https://c411.org", "username": "", "configured": True,
+             "ratio": {"value": 1.12, "source": "tracker", "uploaded": 3.4e11, "downloaded": 3.0e11, "at": now - 86400, "delta24": None, "error": "session expirée : collez un nouveau cookie", "error_kind": "expired", "expires": None, "qbit": 1.1},
+             "site": site("up", 2300, downs=(30, 31)), "announce": {"working": 6, "failing": 0, "msg": ""}, "suspended": "", "status": "ok", "label": "En ligne"},
+            {"keyword": "exemple", "name": "Example Private", "private": True, "url": "https://exemple.org", "kind": "", "origin": "", "username": "", "configured": False,
+             "ratio": {"value": 0.8, "source": "qbittorrent", "uploaded": 4e10, "downloaded": 5e10, "at": None, "delta24": None, "error": "", "error_kind": "", "expires": None, "qbit": 0.8},
+             "site": site("down", None, downs=tuple(range(36, 48)), since=now - 3 * 3600, msg="délai dépassé"), "announce": {"working": 0, "failing": 3, "msg": "Connection timed out"}, "suspended": "", "status": "err", "label": "Hors ligne"},
+            {"keyword": "public", "name": "Tracker public", "private": False, "url": "https://public.exemple.org", "kind": "", "origin": "", "username": "", "configured": False,
+             "ratio": {"value": None, "source": None, "uploaded": None, "downloaded": None, "at": None, "delta24": None, "error": "", "error_kind": "", "expires": None, "qbit": None},
+             "site": site("up", 310), "announce": None, "suspended": "", "status": "ok", "label": "En ligne"}]}
     if p == "/api/rollout": return {"plan": {"batch": [{"service": "radarr", "running": True, "healthcheck": True}, {"service": "sonarr", "running": True, "healthcheck": False}], "apart": [{"service": "traefik", "running": True, "healthcheck": True}], "skipped": [{"service": "jackett", "reason": "épinglé"}]},
         "last": {"items": [{"service": "radarr", "result": "mis à jour", "detail": "", "seconds": 40}, {"service": "sonarr", "result": "retour arrière", "detail": "ne répond plus après la mise à jour", "seconds": 80}]}}
     if p == "/api/backupdiff": return {"current": "courant", "backups": [{"name": "seedbox-20261111-023000.tar.gz.enc", "where": "local", "time": now - 86400, "size": 1e8}, {"name": "seedbox-20261104-023000.tar.gz.enc", "where": "local", "time": now - 86400 * 8, "size": 9e7}]}
@@ -429,6 +448,7 @@ class H(http.server.BaseHTTPRequestHandler):
         if self.path.endswith(("/api/titleshare/revoke", "/api/peoplereport/settings", "/api/vpnwatch/settings")): return self.send(200, {"settings": body})
         if self.path.endswith("/api/remote-control/pause"): return self.send(200, {"paused": 3})
         if self.path.endswith("/api/remote-control/resume"): return self.send(200, {"resumed": 3})
+        if self.path.endswith(("/api/trackerlive/refresh", "/api/trackerlive/account", "/api/trackerlive/remove")): return self.send(200, route("/api/trackerlive", {}, self.role, self.prefs))
         if self.path.endswith(("/api/bandwidth/settings", "/api/ratio/settings", "/api/catalogexport/settings")): return self.send(200, {"settings": body})
         if self.path.endswith("/api/push/unsubscribe"): return self.send(200, {"available": True, "key": "BP" + "A" * 85, "mine": 0, "total": 1})
         if self.path.endswith("/guests/invite"): return self.send(200, {"id": "ab12", "token": "T" * 32, "path": "/invite/" + "T" * 32, "expires": now + 86400 * 7})

@@ -8,9 +8,9 @@ Objectif (/etc/seedboxbuntu/ratiogoals.json) : un ratio minimal par tracker, une
 l'alerte part dès que le ratio passe sous objectif × 1,10) et un volume reçu minimal (5 Go) sous lequel aucune alerte
 n'est envoyée, car un ratio calculé sur quelques Mo ne veut rien dire.
 
-Limite assumée : le ratio vient des statistiques de qBittorrent pour les torrents qu'il connaît encore. Après un
-import, un nettoyage ou une réinstallation, il peut différer de celui que le tracker affiche : c'est celui du tracker qui
-fait foi, l'objectif d'ici est une alerte de prudence.
+Le ratio est celui que le tracker affiche quand la page Trackers sait s'y connecter (module trackerlive) ; sinon il vient des
+statistiques de qBittorrent pour les torrents qu'il connaît encore. Après un import, un nettoyage ou une réinstallation, cette
+estimation peut différer de celui du tracker, qui seul fait foi : l'objectif d'ici est alors une alerte de prudence.
     seedboxctl ratiogoals show | set TRACKER RATIO | unset TRACKER
 """
 import json
@@ -134,9 +134,18 @@ def totals(host, now=None):
     return up[-1][1], down[-1][1], up[0][1], down[0][1]
 
 
+def real_stats(now=None):
+    """Ratio lu sur le site de chaque tracker (page Trackers), par mot-clé ; vide sans connexion configurée."""
+    try:
+        return ctl.trackerlive().real(now)
+    except Exception:  # noqa: BLE001 - sans lecture du site, on garde l'estimation de qBittorrent
+        return {}
+
+
 def rows(now=None, live=None):
     cfg = settings()
     live = {str(i["tracker"]).lower(): i for i in (live or [])}
+    site = real_stats(now)
     result = []
     for host in sorted(hosts_known() | set(cfg["goals"]) | set(live)):
         if host in live:
@@ -148,8 +157,13 @@ def rows(now=None, live=None):
             torrents, speed = 0, 0
         stored = totals(host, now)
         goal = cfg["goals"].get(host)
+        # Le ratio que le tracker affiche prime sur l'estimation de qBittorrent, dès que ses deux volumes sont connus
+        official = site.get(ctl.trackerlive().host_keyword(host)) or {}
+        source = "tracker" if official.get("uploaded") is not None and official.get("downloaded") is not None else "qbittorrent"
+        if source == "tracker":
+            uploaded, downloaded = official["uploaded"], official["downloaded"]
         verdict = judge(uploaded, downloaded, goal, cfg["margin"], cfg["min_gb"])
-        result.append({"tracker": host, "torrents": torrents, "uploaded": uploaded, "downloaded": downloaded,
+        result.append({"tracker": host, "torrents": torrents, "uploaded": uploaded, "downloaded": downloaded, "source": source,
                        "ratio": verdict["ratio"], "goal": goal, "status": verdict["status"], "missing": verdict["missing"],
                        "week_up": max(0, int(uploaded - stored[2])) if stored else 0,
                        "week_down": max(0, int(downloaded - stored[3])) if stored else 0})

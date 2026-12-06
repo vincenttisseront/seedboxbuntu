@@ -1,0 +1,12 @@
+[Unit]
+Description=SeedBoxBuntu - ratio réel et disponibilité des trackers : relève le ratio affiché par chaque tracker et sonde leurs sites
+After=docker.service
+ConditionPathExists=/var/lib/seedboxbuntu/deployed
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/seedboxctl trackerlive run
+# Un tracker injoignable est un résultat, pas une panne du service : la sonde le note et repasse à l'échéance suivante
+Nice=15
+IOSchedulingClass=idle
+TimeoutStartSec=600

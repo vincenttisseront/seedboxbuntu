@@ -275,7 +275,7 @@ def findings(cfg=None):
                     "critical" if item["days"] < 3 else "warning")
         except (ctl.SeedboxError, OSError, ValueError, KeyError):
             pass
-    for loader in (ctl.resources, ctl.vulnscan, ctl.smarthist, ctl.ratiogoals, ctl.diskusage, ctl.vpnwatch):  # dérives des conteneurs, failles des images, santé des disques, ratios
+    for loader in (ctl.resources, ctl.vulnscan, ctl.smarthist, ctl.ratiogoals, ctl.trackerlive, ctl.diskusage, ctl.vpnwatch):  # dérives des conteneurs, failles des images, santé des disques, ratios, trackers
         try:
             found.update(loader().findings())
         except Exception:  # noqa: BLE001 - une source en panne ne bloque pas les autres contrôles

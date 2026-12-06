@@ -285,6 +285,31 @@ def journeys_ops2(page, base):
     page.wait_for_timeout(300)
     if page.locator("#ratio-list tr").count() != 3 or not page.locator("#ratio-list .pill.err").count():
         fail("parcours : les objectifs de ratio n'affichent pas 3 trackers dont un sous l'objectif")
+    tiles = page.locator("#live-grid .trk")
+    if tiles.count() != 4 or "2,41" not in tiles.nth(0).inner_text() or "Hors ligne" not in page.locator("#live-grid .trk.err").inner_text():
+        fail("parcours : les tuiles des trackers n'affichent pas le ratio du site et la disponibilité")
+    if "session expirée" not in tiles.nth(1).inner_text() or tiles.nth(0).locator(".trk-strip i").count() != 48:
+        fail("parcours : une lecture en échec doit afficher sa cause, et chaque tuile 48 cases de disponibilité")
+    tiles.nth(2).get_by_role("button", name="Connecter").click()
+    page.wait_for_timeout(200)
+    if page.input_value("#live-form [name=keyword]") != "exemple" or page.is_visible("#live-form [data-field=username]") or page.input_value("#live-kind") != "":
+        fail("parcours : « Connecter » ne préremplit pas le formulaire (nom du tracker, aucun champ avant le choix du type)")
+    page.select_option("#live-kind", "unit3d")
+    if page.input_value("#live-form [name=origin]") != "https://exemple.org" or not page.is_visible("#live-form [data-field=secret]"):
+        fail("parcours : un type qui demande une adresse doit reprendre celle du site et afficher son jeton")
+    page.select_option("#live-kind", "tr4ker")
+    if page.input_value("#live-form [name=origin]") != "":
+        fail("parcours : un type à adresse fixe ne doit pas garder l'adresse d'un autre site (l'identifiant partirait ailleurs)")
+    page.fill("#live-form [name=username]", "moi")
+    page.fill("#live-form [name=password]", "motdepasse")
+    ui_mock.CALLS.clear()
+    page.click("#live-form button[type=submit]")
+    page.wait_for_timeout(400)
+    sent = [b for path, b in ui_mock.CALLS if path.endswith("/api/trackerlive/account")]
+    if not sent or sent[-1].get("keyword") != "exemple" or sent[-1].get("kind") != "tr4ker" or sent[-1].get("username") != "moi" or "secret" in sent[-1] or sent[-1].get("origin"):
+        fail(f"parcours : le formulaire de connexion n'envoie pas les bons champs ({sent})")
+    if page.input_value("#live-form [name=password]") != "":
+        fail("parcours : le mot de passe doit être effacé du formulaire après l'envoi")
     page.goto(base + "#apps")
     settle(page, "apps")
     page.wait_for_timeout(300)

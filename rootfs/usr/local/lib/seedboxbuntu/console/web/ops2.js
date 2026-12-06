@@ -88,7 +88,7 @@ async function loadRatio() {
   $('ratio-list').replaceChildren(...(data.trackers.length ? data.trackers.map((t) => {
     const [label, kind] = RATIO_STATE[t.status];
     const input = el('input', { type: 'number', step: '0.1', min: '0.1', max: '50', 'data-host': t.tracker, value: t.goal === null ? '' : String(t.goal), 'aria-label': `Ratio minimal, ${t.tracker}` });
-    return el('tr', {}, el('td', {}, t.tracker), el('td', {}, t.ratio === null ? '-' : String(t.ratio)), el('td', {}, input),
+    return el('tr', {}, el('td', {}, t.tracker), el('td', {}, t.ratio === null ? '-' : String(t.ratio), el('div', { class: 'muted small' }, t.source === 'tracker' ? 'lu sur le site' : 'estimé par qBittorrent')), el('td', {}, input),
       el('td', {}, kind ? pill(label, kind) : '-', t.status === 'below' ? el('div', { class: 'muted small' }, `Il manque environ ${fmtSize(t.missing)} à envoyer.`) : null),
       el('td', { class: 'muted small' }, `${fmtSize(t.week_up)} envoyés · ${fmtSize(t.week_down)} reçus`));
   }) : [emptyRow(5, 'Aucun tracker connu : les torrents de qBittorrent apparaissent ici.')]));
@@ -102,6 +102,204 @@ async function saveRatio(event) {
     toast('ok', 'Objectifs de ratio enregistrés.');
     loadRatio().catch(showError);
   } catch (error) { showError(error); }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+//  État des trackers (page Trackers) : ratio lu sur le site, disponibilité, connexion
+// ---------------------------------------------------------------------------------------------------------------
+const LIVE = { data: null, updated: 0 };
+const fmtRatio = (value) => (value >= 999 ? '∞' : fmtNumber(value, 2));
+function agoText(stamp, now) {
+  const seconds = Math.max(0, now - stamp);
+  if (seconds < 60) return 'à l’instant';
+  if (seconds < 3600) return `il y a ${Math.round(seconds / 60)} min`;
+  if (seconds < 86400) return `il y a ${Math.round(seconds / 3600)} h`;
+  return `il y a ${Math.round(seconds / 86400)} j`;
+}
+const LIVE_SOURCE = { tracker: 'Ratio du tracker', qbittorrent: 'Estimé par qBittorrent' };
+
+function liveRatioBlock(t, now) {
+  const r = t.ratio;
+  const has = r.value !== null && r.value !== undefined;
+  const parts = [];
+  if (has || t.private !== false) {
+    const fresh = r.source === 'tracker' && !r.error;
+    parts.push(el('div', { class: `trk-ratio${fresh ? '' : ' est'}` }, el('strong', {}, has ? fmtRatio(r.value) : '–'),
+      el('span', { class: 'muted small' }, has ? LIVE_SOURCE[r.source] : 'Ratio non lu')));
+  } else {
+    parts.push(el('p', { class: 'trk-note' }, 'Tracker public : pas de ratio'));
+  }
+  if (r.source === 'tracker') {
+    parts.push(el('dl', { class: 'trk-kv' }, el('dt', {}, 'Envoyé'), el('dd', {}, fmtSize(r.uploaded)), el('dt', {}, 'Reçu'), el('dd', {}, fmtSize(r.downloaded)),
+      r.qbit !== null && r.qbit !== undefined ? [el('dt', {}, 'Selon qBittorrent'), el('dd', {}, fmtRatio(r.qbit))] : null));
+    const bits = [];
+    if (r.delta24 !== null && r.delta24 !== undefined && r.delta24 !== 0) {
+      bits.push(el('span', { class: r.delta24 > 0 ? 'trk-up' : 'trk-down' }, `${r.delta24 > 0 ? '+' : '−'}${fmtNumber(Math.abs(r.delta24), 2)} en 24 h`));
+    }
+    if (!r.error) bits.push(el('span', { class: 'muted' }, `Relevé ${agoText(r.at, now)}`));
+    if (bits.length) parts.push(el('p', { class: 'trk-note' }, ...bits.flatMap((b, i) => (i ? [' ', b] : [b]))));
+  } else if (!t.configured && t.private !== false) {
+    parts.push(el('p', { class: 'trk-note' }, 'Connectez ce tracker pour lire le ratio qu’il affiche.'));
+  }
+  if (r.error) {
+    parts.push(el('p', { class: 'trk-err', role: 'alert' }, `Lecture impossible : ${r.error}.`,
+      has && r.at ? ` Dernier relevé ${agoText(r.at, now)}.` : ''));
+  } else if (r.expires) {
+    const days = Math.round((r.expires - now) / 86400);
+    parts.push(el('p', { class: days < 4 ? 'trk-err' : 'trk-note' }, days < 0 ? 'Le jeton a expiré.' : `Le jeton expire le ${fmtDay(r.expires)}.`));
+  }
+  return parts;
+}
+
+function liveAvailBlock(t, now) {
+  const parts = [];
+  const site = t.site;
+  if (site) {
+    const label = site.uptime24 === null ? 'Disponibilité sur 24 heures : pas encore de mesure' : `Disponibilité sur 24 heures : ${site.uptime24} %`;
+    parts.push(el('div', { class: 'trk-strip', role: 'img', 'aria-label': label }, ...[...site.strip].map((c) => el('i', { class: c }))));
+    parts.push(el('div', { class: 'trk-axis', 'aria-hidden': 'true' }, el('span', {}, '24 h'), el('span', {}, 'maintenant')));
+    const down = site.state === 'down';
+    parts.push(el('dl', { class: 'trk-kv' },
+      el('dt', {}, 'Disponible sur 24 h'), el('dd', {}, site.uptime24 === null ? '-' : fmtPercent(site.uptime24)),
+      el('dt', {}, 'Site'), el('dd', {}, down ? `hors ligne ${agoText(site.since, now).replace('il y a ', 'depuis ')}` : site.ms === null ? '-' : `${site.ms} ms`)));
+    if (site.msg) parts.push(el('p', { class: down ? 'trk-err' : 'trk-note' }, `${site.msg.charAt(0).toUpperCase()}${site.msg.slice(1)}.`));
+  } else {
+    parts.push(el('p', { class: 'trk-note' }, 'Adresse du site inconnue : ajoutez le tracker dans Prowlarr ou connectez-le.'));
+  }
+  const a = t.announce;
+  if (a) {
+    parts.push(el('dl', { class: 'trk-kv' }, el('dt', {}, 'Annonces qBittorrent'), el('dd', {}, a.failing ? `${a.working} actives, ${a.failing} en erreur` : `${a.working} actives`)));
+    if (a.failing && a.msg) parts.push(el('p', { class: 'trk-note' }, `Message du tracker : ${a.msg}`));
+  }
+  if (t.suspended) parts.push(el('p', { class: 'trk-err' }, `Prowlarr a suspendu cet indexeur jusqu’au ${fmtDateTime(t.suspended)}.`));
+  return parts;
+}
+
+function liveTile(t, now) {
+  const buttons = [];
+  if (t.configured) {
+    buttons.push(el('button', { class: 'btn sm', type: 'button', onclick: (event) => refreshLive(t.keyword, event.currentTarget).catch(showError) }, 'Relire'));
+    buttons.push(el('button', { class: 'btn sm', type: 'button', onclick: () => liveEdit(t) }, 'Modifier la connexion'));
+  } else if (t.private !== false) {
+    buttons.push(el('button', { class: 'btn sm', type: 'button', onclick: () => liveEdit(t) }, 'Connecter'));
+  }
+  const state = t.status === 'err' || t.status === 'warn' ? ` ${t.status}` : '';
+  return el('article', { class: `trk${state}`, 'aria-label': t.name },
+    el('div', { class: 'trk-head' }, el('h3', {}, t.name), pill(t.label, t.status)),
+    ...liveRatioBlock(t, now), ...liveAvailBlock(t, now),
+    buttons.length ? el('div', { class: 'trk-foot' }, ...buttons) : null);
+}
+
+function renderLive(data) {
+  LIVE.data = data;
+  LIVE.updated = data.updated;
+  $('live-grid').replaceChildren(...(data.trackers.length ? data.trackers.map((t) => liveTile(t, data.now))
+    : [stateBlock('empty', 'Aucun tracker : ajoutez un indexeur dans Prowlarr ou connectez un tracker ci-dessous.')]));
+  $('live-updated').textContent = data.updated ? `Relevé ${agoText(data.updated, data.now)}` : 'Aucun relevé pour le moment';
+  $('live-names').replaceChildren(...data.trackers.map((t) => el('option', { value: t.keyword }, t.name)));
+  const kind = $('live-kind');
+  if (!kind.options.length) {
+    kind.replaceChildren(el('option', { value: '' }, 'Choisir le type de connexion'), ...data.kinds.map((k) => el('option', { value: k.id }, k.label)));
+    liveKindChanged();
+  }
+}
+
+function liveKindChanged() {
+  const form = $('live-form');
+  const kind = LIVE.data.kinds.find((k) => k.id === form.elements.kind.value);
+  const fields = kind ? kind.fields : [];
+  for (const label of form.querySelectorAll('[data-field]')) label.classList.toggle('hidden', !fields.includes(label.dataset.field));
+  $('live-origin-label').classList.toggle('hidden', !kind);
+  $('live-secret-label').textContent = kind ? kind.secret_label || 'Secret' : 'Secret';
+  form.elements.origin.placeholder = kind && kind.origin ? kind.origin : 'https://tracker.exemple';
+  form.elements.origin.required = Boolean(kind) && !kind.origin;
+  $('live-help').textContent = kind ? kind.help : 'Choisissez le type de connexion : le formulaire n’affiche alors que les champs utiles.';
+}
+
+// Choix d'un type à la main : l'adresse reprise du site n'est gardée que si ce type en demande une, pour qu'un identifiant
+// ne parte jamais vers un autre site que celui du type choisi.
+function liveKindPicked() {
+  const form = $('live-form');
+  const kind = LIVE.data.kinds.find((k) => k.id === form.elements.kind.value);
+  const auto = form.dataset.siteOrigin || '';
+  const current = form.elements.origin.value.trim();
+  if (kind && kind.origin) { if (current === auto) form.elements.origin.value = ''; }
+  else if (kind && !current && auto) form.elements.origin.value = auto;
+  liveKindChanged();
+}
+
+function liveEdit(t) {
+  const form = $('live-form');
+  form.elements.keyword.value = t.keyword;
+  let site = '';
+  try { site = !t.configured && t.url ? new URL(t.url).origin : ''; } catch { site = ''; }
+  form.dataset.siteOrigin = site;
+  form.elements.origin.value = t.origin || '';
+  const known = t.kind || (LIVE.data.kinds.some((k) => k.id === t.keyword) ? t.keyword : '');
+  form.elements.kind.value = known;
+  liveKindPicked();
+  form.elements.username.value = t.username || '';
+  form.elements.password.value = '';
+  form.elements.secret.value = '';
+  $('live-remove').disabled = !t.configured;
+  $('live-connect-card').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  form.elements[t.configured ? 'secret' : 'kind'].focus({ preventScroll: true });
+}
+
+async function loadLive() {
+  const data = await api('/api/trackerlive');
+  renderLive(data);
+  $('live-remove').disabled = !data.trackers.some((t) => t.keyword === $('live-form').elements.keyword.value && t.configured);
+  // Relevé trop ancien : on le rafraîchit sans bloquer la page, puis on relit le résultat
+  if (!data.updated || data.now - data.updated > 300) refreshLive(null, null, false).catch(() => {});
+  clearInterval(viewTimer);
+  viewTimer = setInterval(() => {
+    if (document.hidden) return;
+    api('/api/trackerlive').then((fresh) => { if (fresh.updated !== LIVE.updated) renderLive(fresh); else $('live-updated').textContent = fresh.updated ? `Relevé ${agoText(fresh.updated, fresh.now)}` : ''; }).catch(() => {});
+  }, 30000);
+}
+
+async function refreshLive(keyword, button, force = true) {
+  if (button) button.disabled = true;
+  $('live-refresh').disabled = true;
+  $('live-updated').textContent = 'Relevé en cours…';
+  try {
+    renderLive(await api('/api/trackerlive/refresh', { keyword: keyword || '', force }));
+  } finally {
+    $('live-refresh').disabled = false;
+    if (button) button.disabled = false;
+  }
+}
+
+async function saveLive(event) {
+  event.preventDefault();
+  const form = event.target;
+  const button = form.querySelector('[type=submit]');
+  button.disabled = true;
+  try {
+    const keyword = form.elements.keyword.value.trim().toLowerCase();
+    const body = { keyword, kind: form.elements.kind.value, origin: form.elements.origin.value.trim() };
+    for (const name of ['username', 'password', 'secret']) if (!form.elements[name].closest('label').classList.contains('hidden')) body[name] = form.elements[name].value;
+    const data = await api('/api/trackerlive/account', body);
+    renderLive(data);
+    form.elements.password.value = '';
+    form.elements.secret.value = '';
+    $('live-remove').disabled = false;
+    const t = data.trackers.find((x) => x.keyword === keyword);
+    if (t && t.ratio.error) toast('warn', `Connexion enregistrée, mais le ratio n’a pas pu être lu : ${t.ratio.error}.`);
+    else toast('ok', t && t.ratio.source === 'tracker' ? `Connexion enregistrée : ratio ${fmtRatio(t.ratio.value)}.` : 'Connexion enregistrée.');
+  } catch (error) { showError(error); } finally { button.disabled = false; }
+}
+
+function removeLive(event) {
+  const keyword = $('live-form').elements.keyword.value.trim().toLowerCase();
+  confirmAction(event.currentTarget, `La connexion à « ${keyword} » est supprimée : son ratio ne sera plus lu sur le site.`, async () => {
+    try {
+      renderLive(await api('/api/trackerlive/remove', { keyword }));
+      $('live-remove').disabled = true;
+      toast('ok', 'Connexion supprimée.');
+    } catch (error) { showError(error); }
+  });
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -303,6 +501,10 @@ function initOps2() {
   $('bandwidth-add').addEventListener('click', addSlot);
   $('bandwidth-form').addEventListener('submit', saveBandwidth);
   $('ratio-form').addEventListener('submit', saveRatio);
+  $('live-form').addEventListener('submit', saveLive);
+  $('live-kind').addEventListener('change', liveKindPicked);
+  $('live-remove').addEventListener('click', removeLive);
+  $('live-refresh').addEventListener('click', () => refreshLive().catch(showError));
   $('rollout-run').addEventListener('click', (event) => confirmAction(event.currentTarget, 'Les services du lot sont mis à jour un par un ; chacun peut être indisponible quelques instants.',
     () => runJob('/api/rollout/run', { keep_going: $('rollout-continue').checked }, loadRollout)));
   $('backupdiff-run').addEventListener('click', runBackupDiff);

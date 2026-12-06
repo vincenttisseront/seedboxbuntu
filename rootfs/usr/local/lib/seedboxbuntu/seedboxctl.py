@@ -478,6 +478,10 @@ def repoint():
     return _lazy("repoint")
 
 
+def trackerlive():
+    return _lazy("trackerlive")
+
+
 def llm():
     return _lazy("llm")
 
@@ -3298,6 +3302,11 @@ def main():
     rp = commands.add_parser("repoint", help="seed depuis le NAS, sans copie locale").add_subparsers(dest="action", required=True)
     for name in ("show", "run", "enable", "disable"):
         rp.add_parser(name)
+    tl = commands.add_parser("trackerlive", help="ratio réel et disponibilité des trackers").add_subparsers(dest="action", required=True)
+    for name in ("show", "run"):
+        tl.add_parser(name)
+    for name in ("read", "remove"):
+        tl.add_parser(name).add_argument("keyword")
     so = commands.add_parser("seedopt", help="optimisation des seeds").add_subparsers(dest="action", required=True)
     so.add_parser("show").add_argument("--tracker", default=None)
     for name in ("rules", "sample"):
@@ -4066,6 +4075,17 @@ def main():
             print(json.dumps(locked(module.run)(), ensure_ascii=False))
         else:
             print(json.dumps(module.set_enabled(args.action == "enable")))
+    elif args.command == "trackerlive":
+        module = trackerlive()
+        if args.action == "show":
+            print(json.dumps(module.overview(), indent=2, ensure_ascii=False))
+        elif args.action == "run":
+            module.refresh()
+        elif args.action == "read":
+            module.refresh(only=args.keyword.lower(), force=True)
+            print(json.dumps([r for r in module.overview()["trackers"] if r["keyword"] == args.keyword.lower()], indent=2, ensure_ascii=False))
+        else:
+            module.remove_account(args.keyword)
     elif args.command == "seedopt":
         module = seedopt()
         if args.action == "show":

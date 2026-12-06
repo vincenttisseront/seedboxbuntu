@@ -194,6 +194,31 @@
 
   <section id="view-trackers" class="view hidden">
     <header class="page-head"><div><h1>Trackers</h1><p class="sub">Un indexeur ajouté dans Prowlarr (ou dans Jackett : il est repris automatiquement par Prowlarr, FlareSolverr est déjà branché) est transmis à Radarr, Sonarr, cross-seed, qbit_manage.</p></div><div class="actions"><a id="tracker-add" class="btn" target="_blank" rel="noopener">Ajouter dans Prowlarr</a><button id="trackers-sync" class="btn primary" type="button">Synchroniser</button></div></header>
+    <div class="card" id="live-card">
+      <div class="card-head">
+        <h2>État des trackers</h2>
+        <div class="row"><span id="live-updated" class="muted small" role="status"></span><button id="live-refresh" class="btn sm" type="button">Actualiser</button></div>
+      </div>
+      <p class="muted small">Le ratio est celui que chaque tracker affiche une fois connecté : la console s’y connecte comme vous le feriez. La disponibilité réunit la réponse du site, les annonces de qBittorrent (le chemin réel du seed, VPN compris) et l’état de l’indexeur dans Prowlarr. Relevé automatique toutes les 15 minutes.</p>
+      <div id="live-grid" class="trk-grid"></div>
+    </div>
+    <div class="card form" id="live-connect-card">
+      <h2>Connexion à un tracker</h2>
+      <p class="muted small">Sans connexion, un tracker n’affiche que le ratio estimé par qBittorrent. Identifiants, cookies et jetons restent sur la boîte, dans un fichier réservé à root : ils ne sont jamais réaffichés ni écrits au journal. Un secret laissé vide conserve celui qui est enregistré.</p>
+      <form id="live-form">
+        <div class="fields">
+          <label>Tracker<input name="keyword" list="live-names" maxlength="40" pattern="[a-z0-9][a-z0-9\-]*" autocomplete="off" spellcheck="false" placeholder="tr4ker" required></label>
+          <label>Type de connexion<select name="kind" id="live-kind" required></select></label>
+          <label id="live-origin-label">Adresse du site<input name="origin" type="url" autocomplete="off" spellcheck="false" placeholder="https://tracker.exemple"></label>
+          <label data-field="username">Identifiant<input name="username" autocomplete="off" spellcheck="false"></label>
+          <label data-field="password">Mot de passe<input name="password" type="password" autocomplete="new-password" placeholder="laisser vide pour garder l’enregistré"></label>
+          <label data-field="secret"><span id="live-secret-label">Cookie de session</span><input name="secret" type="password" autocomplete="off" spellcheck="false" placeholder="laisser vide pour garder l’enregistré"></label>
+        </div>
+        <datalist id="live-names"></datalist>
+        <p id="live-help" class="muted small"></p>
+        <div class="row"><button class="btn primary" type="submit">Enregistrer et lire le ratio</button><button id="live-remove" class="btn danger" type="button">Supprimer la connexion</button></div>
+      </form>
+    </div>
     <div class="card">
       <h2>Règles de seed</h2>
       <div class="table-wrap"><table>
@@ -211,7 +236,7 @@
     </div>
       <div class="card" id="ratio-card">
       <h2>Objectifs de ratio</h2>
-      <p class="muted small">Un ratio minimal par tracker : la console prévient avant de passer dessous. Le ratio vient des statistiques de qBittorrent pour les torrents qu’il connaît encore ; après un import ou un nettoyage il peut différer de celui que le tracker affiche, qui seul fait foi.</p>
+      <p class="muted small">Un ratio minimal par tracker : la console prévient avant de passer dessous. Pour un tracker connecté ci-dessus, le ratio est celui que le site affiche ; sinon il vient des statistiques de qBittorrent pour les torrents qu’il connaît encore et peut différer de celui du tracker, qui seul fait foi.</p>
       <div class="table-wrap"><table>
         <thead><tr><th>Tracker</th><th>Ratio</th><th>Objectif</th><th>État</th><th>Cette semaine</th></tr></thead>
         <tbody id="ratio-list"></tbody>

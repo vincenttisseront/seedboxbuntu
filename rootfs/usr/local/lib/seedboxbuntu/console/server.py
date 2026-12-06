@@ -472,6 +472,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send_json(ctl.bandwidth().overview())
         if path == "/api/ratio":
             return self.send_json(ctl.ratiogoals().overview())
+        if path == "/api/trackerlive":
+            return self.send_json(ctl.trackerlive().overview())
         if path == "/api/rollout":
             return self.send_json(ctl.rollout().overview())
         if path == "/api/backupdiff":
@@ -684,6 +686,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send_json({"settings": saved})
         if path == "/api/ratio/settings":
             return self.send_json({"settings": ctl.ratiogoals().save(data)})
+        if path == "/api/trackerlive/refresh":
+            keyword = str(data.get("keyword", "")).strip().lower() or None
+            return self.send_json(ctl.trackerlive().refresh(only=keyword, force=data.get("force") is not False))
+        if path == "/api/trackerlive/account":      # les secrets du corps ne sont ni journalisés (clés non listées) ni renvoyés
+            module = ctl.trackerlive()
+            return self.send_json(module.refresh(only=module.save_account(data), force=True))
+        if path == "/api/trackerlive/remove":
+            module = ctl.trackerlive()
+            module.remove_account(str(data.get("keyword", "")))
+            return self.send_json(module.overview())
         if path == "/api/rollout/run":
             only = [str(x) for x in data.get("only", []) if ctl.versions().SERVICE.match(str(x))]
             argv = ["rollout", "run"] + (["--only", *only] if only else []) + (["--continue"] if data.get("keep_going") else [])
