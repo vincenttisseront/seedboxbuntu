@@ -1277,6 +1277,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/publish/edit":
             lot = module.edit(lot_id, data.get("rows") or [])
             return self.send_json({"lot": lot, "job": start_job("Simulation de la publication", ["publish", "analyse", lot["id"]])})
+        if path == "/api/publish/describe":
+            lot = module.edit(lot_id, data.get("rows") or [])          # les saisies en cours sont gardées avant la rédaction
+            keys = [str(k) for k in data.get("keys") or [] if re.fullmatch(r"i\d{1,4}", str(k))]
+            argv = ["publish", "describe", lot["id"]] + (["--keys", ",".join(keys)] if keys else []) + (["--overwrite"] if data.get("overwrite") else [])
+            return self.send_json({"lot": lot, "job": start_job("Descriptions par l'IA", argv)})
         if path == "/api/publish/retry":
             lot = module.lot_view(lot_id)
             step = "analyse" if lot["items"] else "prepare"

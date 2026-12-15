@@ -307,16 +307,19 @@ def _rate_check(now=None):
     RATE_FILE.write_text(json.dumps({"at": now}))
 
 
-def ask(prompt, connect=None, now=None):
+def ask(prompt, connect=None, now=None, system=None, rate=True, num_ctx=4096):
+    """`system` : consigne propre à un usage (descriptions de la publication) ; `rate=False` : la limite a déjà été comptée pour
+    une série de demandes lancée d'un seul geste."""
     cfg = settings()
     if not cfg["enabled"]:
         raise ctl.SeedboxError("connecteur Ollama désactivé")
     if not cfg["model"]:
         raise ctl.SeedboxError("aucun modèle choisi")
     prompt = str(prompt)[:MAX_PROMPT]
-    _rate_check(now)
-    status, data = call("POST", "/api/generate", {"model": cfg["model"], "system": SYSTEM, "prompt": prompt, "stream": False, "think": False,
-                                                   "options": {"temperature": cfg["temperature"], "num_ctx": 4096}}, cfg, connect)
+    if rate:
+        _rate_check(now)
+    status, data = call("POST", "/api/generate", {"model": cfg["model"], "system": system or SYSTEM, "prompt": prompt, "stream": False, "think": False,
+                                                   "options": {"temperature": cfg["temperature"], "num_ctx": num_ctx}}, cfg, connect)
     if status == 404:
         raise ctl.SeedboxError(f"modèle « {cfg['model']} » absent du serveur : « ollama pull {cfg['model']} » sur la machine distante")
     if status != 200:

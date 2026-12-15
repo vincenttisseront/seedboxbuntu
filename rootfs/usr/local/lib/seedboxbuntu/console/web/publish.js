@@ -14,7 +14,7 @@ const PUB_RESULT = {
   duplicate: ['déjà sur le site', 'warn'], filtered: ['filtré', 'unknown'], '': ['non simulé', 'unknown'],
 };
 const PUB_LOT_KIND = { draft: 'unknown', preparing: 'info', analysing: 'info', ready: 'ok', sending: 'info', sent: 'ok', error: 'err' };
-const PUB_PHASE = { links: 'Liens physiques', zip: 'Archive ZIP', create: 'Création des .torrent', analyse: 'Simulation', send: 'Publication' };
+const PUB_PHASE = { links: 'Liens physiques', zip: 'Archive ZIP', create: 'Création des .torrent', analyse: 'Simulation', send: 'Publication', describe: 'Rédaction des descriptions' };
 const PUB_SEEDABLE = ['active', 'pending', 'probable'];
 const PUB_DONE = PUB_SEEDABLE.concat(['uncertain', 'duplicate']);
 const pubResult = (status) => PUB_RESULT[status] || [status, 'unknown'];
@@ -169,7 +169,7 @@ function pubStepFor(lot) {
 
 async function openPubWizard(lotId) {
   if (!PUB.data) PUB.data = await api('/api/publish');
-  Object.assign(PUB, { lot: null, selection: new Map(), where: { root: 'local', path: '' }, listing: null, grouping: 'each', name: '', dirty: false,
+  Object.assign(PUB, { lot: null, selection: new Map(), where: { root: 'local', path: '' }, listing: null, grouping: 'each', name: '', dirty: false, describing: false,
     seedAfter: Boolean(PUB.data.settings.auto_seed), busy: false });
   PUB.showAccount = !PUB.data.token_set || !PUB.data.account.username;
   if (lotId) {
@@ -227,12 +227,12 @@ function pubButtons() {
   next.querySelector('.ic')?.remove();
   const label = {
     account: 'Enregistrer et continuer', select: 'Continuer', group: 'Préparer', prepare: 'Continuer',
-    review: PUB.dirty ? 'Simuler à nouveau' : 'Continuer', send: lot && (lot.published || lot.state === 'sent') ? 'Terminer' : 'Publier',
+    review: PUB.dirty || (lot && lot.needs_analysis) ? 'Simuler à nouveau' : 'Continuer', send: lot && (lot.published || lot.state === 'sent') ? 'Terminer' : 'Publier',
   }[PUB.step];
   next.textContent = label;
   if (PUB.step === 'select') next.disabled = !PUB.selection.size;
   if (PUB.step === 'prepare') next.disabled = !lot || !['ready', 'sent'].includes(lot.state);
-  if (PUB.step === 'review') next.disabled = PUB.busy || (!PUB.dirty && !lot.items.some((i) => i.status === 'dry-run'));
+  if (PUB.step === 'review') next.disabled = PUB.busy || PUB.describing || (!PUB.dirty && !lot.items.some((i) => i.status === 'dry-run'));
   if (PUB.step === 'send' && label === 'Publier') next.disabled = PUB.busy || !lot.items.some((i) => i.status === 'dry-run') || lot.state === 'sending';
 }
 
@@ -255,7 +255,7 @@ async function pubNext() {
     } else if (PUB.step === 'prepare') {
       PUB.step = pubStepFor(PUB.lot) === 'prepare' ? 'review' : pubStepFor(PUB.lot);
     } else if (PUB.step === 'review') {
-      if (PUB.dirty) { await pubResimulate(); return; }
+      if (PUB.dirty || PUB.lot.needs_analysis) { await pubResimulate(); return; }
       PUB.step = 'send';
     } else if (PUB.step === 'send') {
       if (PUB.lot.published || PUB.lot.state === 'sent') { closePubWizard(); return; }
@@ -280,7 +280,7 @@ async function pubPoll() {
       || JSON.stringify(fresh.items.map((i) => [i.status, i.seed])) !== JSON.stringify(PUB.lot.items.map((i) => [i.status, i.seed]));
     PUB.lot = fresh;
     if (!changed) return;
-    if (PUB.step === 'prepare' && !fresh.busy && fresh.state === 'ready') { PUB.step = 'review'; PUB.dirty = false; }
+    if (PUB.step === 'prepare' && !fresh.busy && fresh.state === 'ready') { PUB.step = 'review'; PUB.dirty = fresh.needs_analysis; }
     if (PUB.step === 'prepare' && !fresh.busy && fresh.state === 'sent') PUB.step = 'send';
     PUB.busy = fresh.busy;
     renderPubWizard();
@@ -496,8 +496,10 @@ function pubReviewStep() {
   const fix = lot.items.filter((i) => !PUB_DONE.includes(i.status) && i.status !== 'dry-run').length;
   const sent = lot.items.filter((i) => PUB_DONE.includes(i.status)).length;
   const mark = () => { if (!PUB.dirty) { PUB.dirty = true; pubButtons(); } };
+  const ai = PUB.data.ai || {};
+  const writing = PUB.describing || lot.busy;
   const rows = lot.items.map((item) => {
-    const locked = PUB_DONE.includes(item.status);
+    const locked = PUB_DONE.includes(item.status) || writing;
     const [label, kind] = pubResult(item.status);
     const title = el('input', { value: item.title, maxlength: '250', 'aria-label': `Titre de ${item.torrent}`, 'data-key': item.key, 'data-field': 'title', ...(locked ? { disabled: '' } : {}) });
     const category = el('select', { 'aria-label': `Catégorie de ${item.torrent}`, 'data-key': item.key, 'data-field': 'category', ...(locked ? { disabled: '' } : {}) },
@@ -509,7 +511,10 @@ function pubReviewStep() {
     description.value = item.description || '';
     for (const field of [title, category, description]) field.addEventListener(field.tagName === 'SELECT' ? 'change' : 'input', mark);
     return el('tr', {},
-      el('td', { class: 'pub-title' }, title, el('details', {}, el('summary', {}, 'Description'), description),
+      el('td', { class: 'pub-title' }, title, el('details', item.described && !PUB_DONE.includes(item.status) ? { open: '' } : {}, el('summary', {}, 'Description'), description,
+        ai.enabled && !PUB_DONE.includes(item.status) ? el('button', { class: 'btn sm', type: 'button', 'data-icon': 'pencil', ...(writing ? { disabled: '' } : {}),
+          onclick: () => pubDescribe([item.key], true) }, item.description ? 'Rédiger à nouveau avec l’IA' : 'Rédiger avec l’IA') : null,
+        item.described ? el('p', { class: 'muted small' }, 'Rédigée par l’IA : relisez-la avant de publier.') : null),
         el('div', { class: 'muted small path no-i18n' }, item.torrent)),
       el('td', {}, category),
       el('td', { class: 'nowrap' }, fmtSize(item.size)),
@@ -519,6 +524,7 @@ function pubReviewStep() {
     el('p', { class: `notice ${fix ? 'warn' : 'ok'}` }, fix ? `${ready} torrent(s) prêt(s), ${fix} à corriger : une ligne signalée ne part jamais sur le site.`
       : `${ready} torrent(s) prêt(s) : la simulation n’a rien trouvé à redire.`),
     sent ? el('p', { class: 'muted small' }, `${sent} ligne(s) déjà envoyée(s) au site : elles ne se corrigent plus ici.`) : null,
+    pubAiBlock(lot, ai, writing),
     el('div', { class: 'table-wrap', tabindex: '0', role: 'region', 'aria-label': 'Torrents du lot' }, el('table', { class: 'pub-review' },
       el('thead', {}, el('tr', {}, el('th', {}, 'Titre'), el('th', {}, 'Catégorie'), el('th', {}, 'Taille'), el('th', {}, 'Simulation'))),
       el('tbody', {}, ...rows))),
@@ -526,17 +532,59 @@ function pubReviewStep() {
   ];
 }
 
-async function pubResimulate() {
+/** Saisies en cours de l'étape Vérification (titre, catégorie, description), pour les enregistrer avant une autre opération. */
+function pubRows() {
   const rows = {};
   for (const field of $('pub-wiz-body').querySelectorAll('[data-key]')) {
     if (field.disabled) continue;
     rows[field.dataset.key] = rows[field.dataset.key] || { key: field.dataset.key };
     rows[field.dataset.key][field.dataset.field] = field.value;
   }
+  return Object.values(rows);
+}
+
+function pubAiBlock(lot, ai, writing) {
+  if (!ai.enabled) {
+    return el('p', { class: 'muted small' }, 'Pour faire rédiger les descriptions par l’IA, activez le connecteur Ollama dans ',
+      el('a', { href: '#settings', onclick: closePubWizard }, 'Paramètres'), '.');
+  }
+  const progress = lot.progress || {};
+  if (writing && progress.step === 'describe') {
+    return el('p', { class: 'notice info', role: 'status' }, el('span', { class: 'spinner', 'aria-hidden': 'true' }),
+      ` Rédaction en cours : ${Math.min(progress.done + 1, progress.total)} / ${progress.total}`, el('span', { class: 'no-i18n' }, progress.text ? ` · ${progress.text}` : ''));
+  }
+  const empty = lot.items.filter((i) => !PUB_DONE.includes(i.status) && !i.description).length;
+  return el('div', { class: 'pub-ai' },
+    el('button', { class: 'btn', type: 'button', 'data-icon': 'pencil', ...(empty && !writing ? {} : { disabled: '' }), onclick: () => pubDescribe(null, false) },
+      'Rédiger les descriptions vides avec l’IA'),
+    el('span', { class: 'muted small' }, 'Titre, catégorie, liste des fichiers et NFO partent vers votre serveur Ollama (modèle ', el('span', { class: 'no-i18n' }, ai.model),
+      ') ; aucun chemin du serveur ni nom de tracker. Comptez de quelques secondes à quelques minutes par torrent.'));
+}
+
+async function pubDescribe(keys, overwrite) {
+  PUB.describing = true;
+  pubButtons();
+  try {
+    const { lot, job } = await api('/api/publish/describe', { id: PUB.lot.id, rows: pubRows(), keys: keys || [], overwrite });
+    PUB.lot = { ...lot, busy: true, progress: { step: 'describe', done: 0, total: keys ? keys.length : lot.items.filter((i) => !PUB_DONE.includes(i.status) && !i.description).length } };
+    renderPubWizard();
+    followJob(job, async (done) => {
+      PUB.describing = false;
+      try {
+        PUB.lot = await api(`/api/publish/lot?id=${encodeURIComponent(PUB.lot.id)}`);
+        PUB.dirty = PUB.dirty || PUB.lot.needs_analysis;
+        if (done.state === 'ok') toast('ok', 'Descriptions rédigées : relisez-les, puis simulez à nouveau.');
+      } catch (error) { pubError(error.message || String(error)); }
+      if (PUB.step === 'review') renderPubWizard();
+    });
+  } catch (error) { PUB.describing = false; pubError(error.message || String(error)); renderPubWizard(); }
+}
+
+async function pubResimulate() {
   PUB.busy = true;
   pubButtons();
   try {
-    const { lot, job } = await api('/api/publish/edit', { id: PUB.lot.id, rows: Object.values(rows) });
+    const { lot, job } = await api('/api/publish/edit', { id: PUB.lot.id, rows: pubRows() });
     PUB.lot = { ...lot, state: 'analysing', busy: true, progress: { step: 'analyse' } };
     PUB.dirty = false;
     PUB.step = 'prepare';
