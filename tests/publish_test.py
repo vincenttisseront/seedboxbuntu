@@ -219,6 +219,10 @@ lot["items"][1]["description"] = ""
 pb.store_lot(lot)
 check("IA : réponse trop courte refusée, description vide gardée", "trop courte" in (fails(pb.describe, lot["id"], None, False, short, 10_300) or "")
       and pb.load_lot(lot["id"])["items"][0]["description"] == "")
+refused = fails(pb.describe, lot["id"], None, False, lambda m, p, b: (403, {"error": "forbidden: generate not allowed for this key"}), 10_400)
+check("IA : refus du serveur expliqué (raison du serveur et pistes)", "403" in refused and "generate not allowed" in refused and "proxy" in refused, refused)
+html = ctl.llm().server_error(403, {"raw": "<html><body><h1>403 Forbidden</h1><hr>nginx</body></html>"})
+check("IA : page d'erreur d'un proxy réduite à son texte", "403 Forbidden nginx" in html and "<" not in html, html)
 ctl.llm().save({"enabled": False})
 pb.forget(lot["id"])
 

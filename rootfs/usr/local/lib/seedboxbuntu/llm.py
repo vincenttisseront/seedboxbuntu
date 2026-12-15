@@ -282,7 +282,7 @@ def test(connect=None, probe=None):
     started = time.time()
     status, data = call("GET", "/api/tags", None, cfg, connect)
     if status != 200:
-        raise ctl.SeedboxError(f"le serveur répond HTTP {status} (jeton ou proxy ?)")
+        raise ctl.SeedboxError(server_error(status, data))
     models = [{"name": str(m.get("name", ""))[:80], "size": int(m.get("size") or 0)} for m in (data.get("models") or [])][:60]
     version = ""
     try:
@@ -293,6 +293,23 @@ def test(connect=None, probe=None):
     names = {m["name"] for m in models} | {m["name"].split(":")[0] for m in models}
     return {"ok": True, "version": version, "url": cfg["url"], "models": models, "model_ok": bool(cfg["model"]) and (cfg["model"] in names or cfg["model"] + ":latest" in names),
             "ms": int((time.time() - started) * 1000)}
+
+
+def server_error(status, data):
+    """Message lisible d'un refus du serveur, avec la raison qu'il donne (Ollama : {"error": ...} ; proxys : detail, message, page brute)."""
+    reason = ""
+    if isinstance(data, dict):
+        reason = str(data.get("error") or data.get("detail") or data.get("message") or data.get("raw") or "")
+    reason = re.sub(r"<[^>]{0,200}>", " ", reason)                    # page HTML d'un proxy : on garde le texte
+    reason = re.sub(r"[\x00-\x1f\x7f]+", " ", reason)
+    reason = re.sub(r"\s{2,}", " ", reason).strip()[:160]
+    text = f"le serveur répond HTTP {status}" + (f" : « {reason} »" if reason else "")
+    if status == 401:
+        return text + " ; un jeton est demandé : renseignez-le dans le connecteur (Paramètres)"
+    if status == 403:
+        return text + (" ; le jeton est refusé, ou un proxy (Open WebUI, nginx, Caddy…) n'autorise pas /api/generate. Si Ollama écoute "
+                       "seulement sur 127.0.0.1 derrière un proxy, lancez-le avec OLLAMA_HOST=0.0.0.0:11434")
+    return text
 
 
 def _rate_check(now=None):
@@ -323,7 +340,7 @@ def ask(prompt, connect=None, now=None, system=None, rate=True, num_ctx=4096):
     if status == 404:
         raise ctl.SeedboxError(f"modèle « {cfg['model']} » absent du serveur : « ollama pull {cfg['model']} » sur la machine distante")
     if status != 200:
-        raise ctl.SeedboxError(f"le serveur répond HTTP {status}")
+        raise ctl.SeedboxError(server_error(status, data))
     text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", str(data.get("response", "")))
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.S | re.I)          # raisonnement interne des modèles « réfléchis » (Qwen3, DeepSeek-R1…)
     if re.search(r"<think>", text, re.I):
