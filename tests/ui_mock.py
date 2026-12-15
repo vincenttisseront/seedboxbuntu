@@ -171,7 +171,7 @@ def route(p, q, role="admin", PREFS=None):
         "token_set": True, "account": {"username": "vincent", "role": "Membre", "can_upload": True, "blocked": "", "announce": True, "at": now},
         "categories": [{"id": 1, "slug": "films", "name": "Films"}, {"id": 2, "slug": "series", "name": "Séries"}, {"id": 3, "slug": "documentaires", "name": "Documentaires"}],
         "roots": [{"id": "local", "label": "Stockage local"}, {"id": "nas", "label": "Partage nas"}], "folder": "publications", "groupings": ["each", "links", "zip"],
-        "tool": PUB_TOOL,
+        "tool": PUB_TOOL, "ai": {"enabled": True, "model": "llama3.1:8b"},
         "lots": [{"id": "20261214-201500-ab12", "created": now - 3600, "state": "sent", "state_label": "publié", "grouping": "each", "name": "", "sources": 2, "items": 2, "published": 2, "first": "Film Démo (2024)", "error": ""},
                  {"id": "20261213-101500-cd34", "created": now - 86400, "state": "ready", "state_label": "prêt à publier", "grouping": "zip", "name": "Pack Démo", "sources": 3, "items": 1, "published": 0, "first": "Bonus", "error": ""}]}
     if p == "/api/publish/browse": return {"root": q.get("root", ["local"])[0], "label": "Stockage local", "path": q.get("path", [""])[0], "parent": None, "truncated": False, "entries": [
@@ -501,7 +501,7 @@ class H(http.server.BaseHTTPRequestHandler):
         if self.path.endswith("/api/libreport/send"): return self.send(200, {"sent": True})
         if self.path.endswith(("/api/dormant/unmonitor", "/api/renamer/apply")): return self.send(200, {"done": 1})
         if self.path.endswith(("/api/integrity/research", "/api/energy/standby", "/api/guestquota/quota", "/api/guestquota/resume")): return self.send(200, {"ok": True})
-        if self.path.endswith(("/api/publish/create", "/api/publish/edit", "/api/publish/retry")):
+        if self.path.endswith(("/api/publish/create", "/api/publish/edit", "/api/publish/retry", "/api/publish/describe")):
             lot = route("/api/publish/lot", {}, self.role, self.prefs)
             return self.send(200, {"lot": {**lot, "state": "preparing", "busy": True, "items": [] if self.path.endswith("/create") else lot["items"]}, "job": "j1"})
         if self.path.endswith("/api/publish/tool/check"): return self.send(200, PUB_TOOL)

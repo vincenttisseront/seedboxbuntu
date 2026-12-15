@@ -2486,6 +2486,16 @@ Object.assign(window.I18N_EN, {
   "La préparation a échoué": "The preparation failed",
   "Afficher le journal": "Show the log",
   "Changer le regroupement": "Change the grouping",
+  "Rédaction des descriptions": "Writing the descriptions",
+  "Rédiger avec l’IA": "Write with AI",
+  "Rédiger à nouveau avec l’IA": "Rewrite with AI",
+  "Rédigée par l’IA : relisez-la avant de publier.": "Written by AI: read it through before uploading.",
+  "Pour faire rédiger les descriptions par l’IA, activez le connecteur Ollama dans": "To have the descriptions written by AI, enable the Ollama connector in",
+  "Paramètres": "Settings",
+  "Rédiger les descriptions vides avec l’IA": "Write the empty descriptions with AI",
+  "Titre, catégorie, liste des fichiers et NFO partent vers votre serveur Ollama (modèle": "Title, category, file list and NFO go to your Ollama server (model",
+  ") ; aucun chemin du serveur ni nom de tracker. Comptez de quelques secondes à quelques minutes par torrent.": "); no server path or tracker name. Allow a few seconds to a few minutes per torrent.",
+  "Descriptions rédigées : relisez-les, puis simulez à nouveau.": "Descriptions written: read them through, then run the dry run again.",
   "Outil veldra-upload": "veldra-upload tool",
   "Rechercher une mise à jour": "Search for an update",
   "Notes de version": "Release notes",
@@ -2574,5 +2584,6 @@ window.I18N_PATTERNS.push(
   P(/^Mettre à jour vers (\S+)$/, (a) => `Update to ${a}`),
   P(/^Revenir à (\S+)$/, (a) => `Revert to ${a}`),
   P(/^veldra-upload (\S+) est construit sur le serveur puis essayé\. S’il passe l’essai, il remplace (\S+) pour les prochaines préparations et publications ; sinon rien ne change\.$/, (a, b) => `veldra-upload ${a} is built on the server, then tried. If it passes the trial, it replaces ${b} for the next preparations and uploads; otherwise nothing changes.`),
-  P(/^veldra-upload (\S+) reprend la place de (\S+)\.$/, (a, b) => `veldra-upload ${a} takes the place of ${b} again.`)
+  P(/^veldra-upload (\S+) reprend la place de (\S+)\.$/, (a, b) => `veldra-upload ${a} takes the place of ${b} again.`),
+  P(/^Rédaction en cours : (\d+) \/ (\d+)$/, (a, b) => `Writing in progress: ${a} / ${b}`)
 );

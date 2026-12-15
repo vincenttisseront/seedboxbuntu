@@ -408,6 +408,8 @@ dialog.wizard>.notice{margin:0 var(--pad-card) var(--sp-3)}
 .pub-phases li.done>.ic{color:var(--ok)}
 .pub-phases li.current{font-weight:600}
 .pub-gap{margin-top:var(--sp-2)}
+.pub-ai{display:flex;align-items:center;gap:var(--sp-2) var(--sp-3);flex-wrap:wrap}.pub-ai .muted{flex:1 1 280px}
+.pub-title details .btn{margin-top:var(--sp-2)}.pub-title details p{margin:var(--sp-1) 0 0}
 .pub-notes{margin:0 0 var(--sp-3)}.pub-notes summary{cursor:pointer}.pub-notes>div{margin-top:var(--sp-2);padding:var(--sp-3);border:1px solid var(--line);border-radius:var(--r-sm);background:var(--panel2);max-height:240px;overflow:auto}
 .pub-tool-actions{margin-bottom:var(--sp-3)}.pub-tool-actions:not(:has(.btn:not(.hidden))){display:none}
 .pub-review td{vertical-align:top}
