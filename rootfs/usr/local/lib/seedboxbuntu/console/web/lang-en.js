@@ -2496,6 +2496,7 @@ Object.assign(window.I18N_EN, {
   "Titre, catégorie, liste des fichiers et NFO partent vers votre serveur Ollama (modèle": "Title, category, file list and NFO go to your Ollama server (model",
   ") ; aucun chemin du serveur ni nom de tracker. Comptez de quelques secondes à quelques minutes par torrent.": "); no server path or tracker name. Allow a few seconds to a few minutes per torrent.",
   "Descriptions rédigées : relisez-les, puis simulez à nouveau.": "Descriptions written: read them through, then run the dry run again.",
+  "La rédaction a échoué : le journal de la tâche donne le détail.": "Writing failed: the task log gives the details.",
   "Outil veldra-upload": "veldra-upload tool",
   "Rechercher une mise à jour": "Search for an update",
   "Notes de version": "Release notes",
