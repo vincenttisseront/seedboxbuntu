@@ -29,6 +29,12 @@ STATE = {"import_scanned": True}
 OBSERVER_GET = {"/api/session", "/api/status", "/api/system", "/api/system/containers", "/api/alerts", "/api/appliance", "/api/metrics", "/api/notifications", "/api/prefs", "/api/report", "/api/vacation", "/api/push", "/api/house"}
 REPORT = {"generated": now - 3600, "sent": now - 3500, "level": "warning", "title": "Rapport hebdomadaire : points à regarder",
           "text": "seedbox - semaine du 30/10/2026 au 06/11/2026\n\nÀ REGARDER\n- Services à l'arrêt ou en difficulté : Radarr\n- Stockage : 72 % utilisé\n\nServices : 4 / 6 fonctionnent\nDisque Stockage : 72 % (2,9 To sur 4 To)\nSauvegardes : 1 (dernière : 06/11/2026), copie hors serveur oui\nVersion : 2026.11.10-0945 (mise à jour disponible)\nIncidents cette semaine : 2 (Radarr ne répond plus)\nInvitations actives : 1"}
+PUB_TOOL = {"name": "veldra-upload", "current": {"version": "2.5.3", "commit": "8692948a4d574f1ffb972704ff9471be82c28dda", "installed": 0, "shipped": True},
+            "previous": None, "available": True, "checked": 1797300000, "error": "", "auto": False, "last_update": {}, "image": "seedboxbuntu/veldra-upload:2.5.3",
+            "latest": {"version": "2.6.0", "tag": "v2.6.0", "commit": "b" * 40, "published": "2026-12-14T15:00:00Z", "notes": "- Correctifs de la vérification du seed\n- Nouvelles catégories",
+                       "url": "https://github.com/Veldra-opensource/veldra-upload/releases/tag/v2.6.0"}}
+
+
 def route(p, q, role="admin", PREFS=None):
     PREFS = {} if PREFS is None else PREFS
     if p == "/api/session":
@@ -161,6 +167,22 @@ def route(p, q, role="admin", PREFS=None):
         "versions": [{"kind": "film", "title": "Dune", "year": 2021, "saving": 4e9, "files": [
             {"path": "/data/media/films/Dune/dune.mkv", "size": 9e9, "quality": "Bluray-1080p", "volume": "local", "app": "radarr"},
             {"path": "/data/media/films/Dune (2)/dune.mkv", "size": 5e9, "quality": "WEBDL-1080p", "volume": "local", "app": "radarr"}]}], "versions_total": 1, "versions_saving": 4e9}
+    if p == "/api/publish": return {"settings": {"base_url": "https://veldra.cc", "tmdb_mode": "site", "seed_check": "rapide", "qbit_category": "publication", "auto_seed": True, "default_category": ""},
+        "token_set": True, "account": {"username": "vincent", "role": "Membre", "can_upload": True, "blocked": "", "announce": True, "at": now},
+        "categories": [{"id": 1, "slug": "films", "name": "Films"}, {"id": 2, "slug": "series", "name": "Séries"}, {"id": 3, "slug": "documentaires", "name": "Documentaires"}],
+        "roots": [{"id": "local", "label": "Stockage local"}, {"id": "nas", "label": "Partage nas"}], "folder": "publications", "groupings": ["each", "links", "zip"],
+        "tool": PUB_TOOL,
+        "lots": [{"id": "20261214-201500-ab12", "created": now - 3600, "state": "sent", "state_label": "publié", "grouping": "each", "name": "", "sources": 2, "items": 2, "published": 2, "first": "Film Démo (2024)", "error": ""},
+                 {"id": "20261213-101500-cd34", "created": now - 86400, "state": "ready", "state_label": "prêt à publier", "grouping": "zip", "name": "Pack Démo", "sources": 3, "items": 1, "published": 0, "first": "Bonus", "error": ""}]}
+    if p == "/api/publish/browse": return {"root": q.get("root", ["local"])[0], "label": "Stockage local", "path": q.get("path", [""])[0], "parent": None, "truncated": False, "entries": [
+        {"name": "Film Démo (2024)", "kind": "dir", "size": None, "mtime": now - 86400}, {"name": "Bonus", "kind": "dir", "size": None, "mtime": now - 7200},
+        {"name": "Docu.Demo.2023.1080p.mkv", "kind": "file", "size": 4.2e9, "mtime": now - 3600}]}
+    if p == "/api/publish/lot": return {"id": "20261213-101500-cd34", "created": now - 86400, "updated": now - 80000, "user": "vincent", "grouping": "each", "name": "", "state": "ready", "state_label": "prêt à publier",
+        "progress": {}, "error": "", "published": 0, "generated": [], "busy": False, "counts": {"dry-run": 1, "skipped": 1}, "sources": [{"root": "local", "path": "media/movies/Film Démo (2024)", "is_file": False}],
+        "items": [{"key": "i1", "content": "/data/media/movies/Film Démo (2024)", "data_dir": "/data/media/movies", "group": "g1", "torrent": "Film Démo (2024).torrent", "info_hash": "a" * 40, "size": 4.4e9,
+                   "title": "Film Démo (2024) 1080p", "category": "films", "description": "", "status": "dry-run", "message": "", "site_id": "", "seed": "", "qbit": None},
+                  {"key": "i2", "content": "/data/downloads/complete/Docu.Demo.2023.1080p.mkv", "data_dir": "/data/downloads/complete", "group": "g2", "torrent": "Docu.Demo.2023.1080p.mkv.torrent", "info_hash": "b" * 40, "size": 4.2e9,
+                   "title": "Docu.Demo.2023.1080p", "category": "", "description": "", "status": "skipped", "message": "aucune catégorie reconnue : choisissez-la dans la liste", "site_id": "", "seed": "", "qbit": None}]}
     if p == "/api/aggregator/picks": return {"picks": [{"id": 1, "title": "Film Démo", "torrent_title": "Film.Demo.2026.1080p", "tracker": "tk.tr4ker.net", "size": 4 << 30, "seeders": 2, "leechers": 14, "age_hours": 3, "score": 9.0, "why": ""}]}
     if p == "/api/repoint": return {"enabled": True, "plans": [{"hash": "h1", "name": "Film.2020", "size": 4 << 30, "save_new": "/shares/nas/movies"}], "skipped": [], "saving": 4 << 30, "note": "", "last": None}
     if p == "/api/seeddiag": return {"running": True, "at": now, "summary": {"connection": "firewalled", "port": 6881, "forwarded_port": 51413, "up_speed": 0, "torrents": 40, "states": {"stalledUP": 30}},
@@ -479,6 +501,12 @@ class H(http.server.BaseHTTPRequestHandler):
         if self.path.endswith("/api/libreport/send"): return self.send(200, {"sent": True})
         if self.path.endswith(("/api/dormant/unmonitor", "/api/renamer/apply")): return self.send(200, {"done": 1})
         if self.path.endswith(("/api/integrity/research", "/api/energy/standby", "/api/guestquota/quota", "/api/guestquota/resume")): return self.send(200, {"ok": True})
+        if self.path.endswith(("/api/publish/create", "/api/publish/edit", "/api/publish/retry")):
+            lot = route("/api/publish/lot", {}, self.role, self.prefs)
+            return self.send(200, {"lot": {**lot, "state": "preparing", "busy": True, "items": [] if self.path.endswith("/create") else lot["items"]}, "job": "j1"})
+        if self.path.endswith("/api/publish/tool/check"): return self.send(200, PUB_TOOL)
+        if self.path.endswith("/api/publish/seed"): return self.send(200, route("/api/publish/lot", {}, self.role, self.prefs))
+        if self.path.endswith(("/api/publish/token", "/api/publish/settings", "/api/publish/forget")): return self.send(200, route("/api/publish", {}, self.role, self.prefs))
         if "/jobs/" in self.path: return self.send(200, {})
         self.send(200, {"job": "j1"})
 def serve(port=8766, background=False, role="admin", prefs=None):

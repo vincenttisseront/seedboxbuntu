@@ -517,6 +517,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send_json(ctl.subdomains().overview())
         if path == "/api/space":
             return self.send_json(ctl.space().overview())
+        if path == "/api/publish":
+            return self.send_json(ctl.publish().overview())
+        if path in ("/api/publish/browse", "/api/publish/lot"):
+            query = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).items()}
+            if path == "/api/publish/lot":
+                return self.send_json(ctl.publish().lot_view(query.get("id", "")))
+            return self.send_json(ctl.publish().browse(query.get("root", ""), query.get("path", "")[:1000]))
         if path == "/api/aggregator":
             return self.send_json(ctl.aggregator().dashboard())
         if path == "/api/aggregator/picks":
@@ -782,6 +789,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.send_json({"error": "route inconnue"}, 404)
                 return
             return self.send_json(module.overview(self.client_address_text()))
+        if path.startswith("/api/publish/"):
+            return self.publish_post(path, data)
         if path.startswith("/api/aggregator/"):
             module = ctl.aggregator()
             if path == "/api/aggregator/sync":
@@ -1248,6 +1257,48 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send_json({"ok": True})
         self.send_json({"error": "route inconnue"}, 404)
 
+
+    def publish_post(self, path, data):
+        """Publication sur Veldra : le jeton (clé « token ») n'est ni journalisé ni renvoyé ; les étapes longues sont des tâches."""
+        module = ctl.publish()
+        lot_id = str(data.get("id", ""))
+        if path == "/api/publish/settings":
+            module.save({k: data[k] for k in module.DEFAULTS if k in data})
+            return self.send_json(module.overview())
+        if path == "/api/publish/token":
+            module.set_token(str(data.get("token", ""))[:600])
+            return self.send_json(module.overview())
+        if path == "/api/publish/categories":
+            return self.send_json({"categories": module.categories(force=True)})
+        if path == "/api/publish/create":
+            lot = module.create(data.get("sources"), str(data.get("grouping", "each")), str(data.get("name", ""))[:200],
+                                self.headers.get("Remote-User", ""))
+            return self.send_json({"lot": lot, "job": start_job("Préparation de la publication", ["publish", "prepare", lot["id"]])})
+        if path == "/api/publish/edit":
+            lot = module.edit(lot_id, data.get("rows") or [])
+            return self.send_json({"lot": lot, "job": start_job("Simulation de la publication", ["publish", "analyse", lot["id"]])})
+        if path == "/api/publish/retry":
+            lot = module.lot_view(lot_id)
+            step = "analyse" if lot["items"] else "prepare"
+            return self.send_json({"lot": lot, "job": start_job("Préparation de la publication" if step == "prepare" else "Simulation de la publication",
+                                                                ["publish", step, lot["id"]])})
+        if path == "/api/publish/send":
+            module.lot_view(lot_id)                     # lot connu, sinon erreur tout de suite
+            argv = ["publish", "send", lot_id] + ([] if data.get("seed", True) else ["--no-seed"])
+            return self.send_json({"job": start_job("Publication sur Veldra", argv)})
+        if path == "/api/publish/seed":
+            keys = data.get("keys")
+            return self.send_json(module.seed(lot_id, [str(k) for k in keys] if isinstance(keys, list) else None))
+        if path == "/api/publish/tool/check":
+            return self.send_json(module.check_updates())
+        if path in ("/api/publish/tool/update", "/api/publish/tool/revert"):
+            step = path.rsplit("/", 1)[1]
+            title = "Mise à jour de veldra-upload" if step == "update" else "Retour à la version précédente de veldra-upload"
+            return self.send_json({"job": start_job(title, ["publish", "tool", step])})
+        if path == "/api/publish/forget":
+            removed = module.forget(lot_id)
+            return self.send_json({**module.overview(), "removed": removed["removed"]})
+        return self.send_json({"error": "route inconnue"}, 404)
 
     def updates_save(self, data):
         """Validation avant la tâche : une saisie fausse est refusée tout de suite, rien n'est modifié."""

@@ -295,6 +295,9 @@ const GLOSSARY = [
   ['Sauvegarder', 'download', 'Réservé aux sauvegardes du serveur.'],
   ['Importer', 'upload', 'Faire entrer des données dans l’appliance.'],
   ['Envoyer', 'send', 'Transmettre vers l’extérieur : message, copie hors serveur.'],
+  ['Publier', 'send', 'Mettre un torrent en ligne sur un tracker : définitif, avec confirmation.'],
+  ['Préparer', 'play', 'Créer ce qu’une opération demande (fichiers, .torrent) et la simuler, sans rien envoyer.'],
+  ['Mettre en seed', 'play', 'Ajouter un torrent à qBittorrent sur des fichiers déjà présents, pour le partager.'],
   ['Mettre à jour', 'upload', 'Installer une version plus récente.'],
   ['Revenir', 'undo', 'Rétablir la version précédente.'],
   ['Restaurer', 'undo', 'Remettre des données depuis une sauvegarde.'],
@@ -347,6 +350,7 @@ const NAV = [
   { id: 'services', label: 'Services', icon: 'layers', items: [
     { view: 'apps', label: 'Applications', icon: 'apps' }, { view: 'catalog', label: 'Catalogue', icon: 'package' },
     { view: 'trackers', label: 'Trackers', icon: 'target' }, { view: 'aggregator', label: 'Agrégateur', icon: 'search' },
+    { view: 'publication', label: 'Publication', icon: 'send' },
     { view: 'quality', label: 'Qualité des médias', icon: 'check-circle' }, { view: 'upgrades', label: 'Remplacements', icon: 'upload' },
     { view: 'seeds', label: 'Optimisation des seeds', icon: 'activity' }] },
   { id: 'storage', label: 'Stockage', icon: 'disk', items: [
