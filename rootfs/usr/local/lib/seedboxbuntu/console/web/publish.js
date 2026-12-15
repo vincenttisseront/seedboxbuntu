@@ -279,6 +279,7 @@ async function pubPoll() {
     const changed = fresh.state !== PUB.lot.state || fresh.busy !== PUB.lot.busy || JSON.stringify(fresh.progress) !== JSON.stringify(PUB.lot.progress)
       || JSON.stringify(fresh.items.map((i) => [i.status, i.seed])) !== JSON.stringify(PUB.lot.items.map((i) => [i.status, i.seed]));
     PUB.lot = fresh;
+    PUB.busy = fresh.busy;                // toujours suivi, même sans autre changement : sinon les boutons restent grisés
     if (!changed) return;
     if (PUB.step === 'prepare' && !fresh.busy && fresh.state === 'ready') { PUB.step = 'review'; PUB.dirty = fresh.needs_analysis; }
     if (PUB.step === 'prepare' && !fresh.busy && fresh.state === 'sent') PUB.step = 'send';
@@ -572,12 +573,20 @@ async function pubDescribe(keys, overwrite) {
       PUB.describing = false;
       try {
         PUB.lot = await api(`/api/publish/lot?id=${encodeURIComponent(PUB.lot.id)}`);
+        PUB.busy = PUB.lot.busy;
         PUB.dirty = PUB.dirty || PUB.lot.needs_analysis;
         if (done.state === 'ok') toast('ok', 'Descriptions rédigées : relisez-les, puis simulez à nouveau.');
-      } catch (error) { pubError(error.message || String(error)); }
+        else pubError(pubJobError(done));
+      } catch (error) { PUB.busy = false; pubError(error.message || String(error)); }
       if (PUB.step === 'review') renderPubWizard();
     });
   } catch (error) { PUB.describing = false; pubError(error.message || String(error)); renderPubWizard(); }
+}
+
+/** Dernière ligne « Erreur : … » du journal d'une tâche, pour l'afficher dans l'assistant plutôt que seulement dans le tiroir. */
+function pubJobError(job) {
+  const line = String(job.log || '').split('\n').reverse().find((l) => l.startsWith('Erreur : '));
+  return line ? line.slice('Erreur : '.length) : 'La rédaction a échoué : le journal de la tâche donne le détail.';
 }
 
 async function pubResimulate() {
