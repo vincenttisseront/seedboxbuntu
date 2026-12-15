@@ -573,6 +573,47 @@
       <button class="btn primary" type="submit">Enregistrer</button>
     </form>
   </section>
+  <section id="view-publication" class="view hidden">
+    <header class="page-head"><div><h1>Publication</h1><p class="sub">Publier vos fichiers sur Veldra avec veldra-upload, le client officiel du site : torrents privés créés sur le serveur, simulation avant tout envoi, puis mise en seed depuis les fichiers en place, sans rien télécharger.</p></div><div class="actions"><button id="pub-new" class="btn primary" type="button" data-icon="plus">Nouvelle publication</button></div></header>
+    <p id="pub-state" class="notice info"></p>
+    <div class="card" id="pub-lots-card">
+      <div class="card-head"><h2>Publications</h2><button id="pub-refresh" class="btn" type="button">Actualiser</button></div>
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Publications"><table>
+        <thead><tr><th>Date</th><th>Contenu</th><th>Regroupement</th><th>Torrents</th><th>État</th><th></th></tr></thead>
+        <tbody id="pub-lots"></tbody>
+      </table></div>
+    </div>
+    <div class="card form" id="pub-account-card">
+      <h2>Compte Veldra</h2>
+      <p id="pub-account" class="muted small" role="status"></p>
+      <form id="pub-token-form">
+        <p class="muted small">Créez un jeton sur le site (Réglages, Accès et API) avec la portée « upload ». Il reste sur le serveur, dans un fichier réservé à root : il n’est jamais réaffiché ni écrit au journal.</p>
+        <div class="fields"><label>Jeton d’API<input name="token" type="password" autocomplete="off" spellcheck="false" placeholder="atlas_…" required></label></div>
+        <div class="row"><button class="btn primary" type="submit">Enregistrer le jeton</button><button id="pub-token-remove" class="btn danger" type="button">Retirer le jeton</button></div>
+      </form>
+      <h2 class="sub">Réglages</h2>
+      <form id="pub-settings-form">
+        <div class="fields">
+          <label>Adresse du site<input name="base_url" type="url" autocomplete="off" spellcheck="false" required></label>
+          <label>Catégorie par défaut<select name="default_category" id="pub-default-category"></select></label>
+          <label>Fiches TMDB<select name="tmdb_mode"><option value="site">Le site cherche la fiche</option><option value="off">Pas de fiche TMDB</option></select></label>
+          <label>Vérification des données avant l’envoi<select name="seed_check"><option value="rapide">Rapide : tailles et 8 pièces</option><option value="complet">Complète : toutes les pièces</option><option value="fichiers">Tailles seulement</option></select></label>
+          <label>Catégorie dans qBittorrent<input name="qbit_category" maxlength="40" pattern="[a-z0-9][a-z0-9_\-]*" autocomplete="off" spellcheck="false" required></label>
+        </div>
+        <label class="check"><input name="auto_seed" type="checkbox">Mettre en seed dans qBittorrent après la publication</label>
+        <div class="row"><button class="btn primary" type="submit">Enregistrer</button></div>
+      </form>
+    </div>
+    <div class="card" id="pub-tool-card">
+      <div class="card-head"><h2>Outil veldra-upload</h2><button id="pub-tool-check" class="btn" type="button">Rechercher une mise à jour</button></div>
+      <p id="pub-tool" class="notice info" role="status"></p>
+      <dl id="pub-tool-kv" class="kv"></dl>
+      <details id="pub-tool-notes-box" class="pub-notes hidden"><summary>Notes de version</summary><div id="pub-tool-notes" class="pre-wrap small no-i18n"></div></details>
+      <div class="row pub-tool-actions"><button id="pub-tool-update" class="btn primary hidden" type="button">Mettre à jour</button><button id="pub-tool-revert" class="btn hidden" type="button">Revenir à la version précédente</button></div>
+      <label class="check"><input id="pub-tool-auto" type="checkbox">Installer seul les nouvelles versions, dans la fenêtre de maintenance</label>
+      <p class="muted small">Le serveur cherche les versions publiées sur GitHub toutes les 6 heures. Chaque version est construite depuis son commit, puis essayée (options, création d’un .torrent, simulation hors ligne) avant d’être adoptée : un essai raté laisse la version actuelle en place.</p>
+    </div>
+  </section>
 
   <section id="view-system" class="view hidden">
     <header class="page-head"><div><h1>Système</h1><p class="sub">Ressources de la machine, disques, conteneurs et historique.</p></div><div class="actions"><span id="sys-up" class="muted small"></span></div></header>
@@ -1686,6 +1727,13 @@
   <ul id="notif-list" class="notif-list"></ul>
   <div class="dialog-actions"><button id="notif-read" class="btn" type="button" data-icon="check">Tout marquer comme lu</button></div>
 </dialog>
+<dialog id="pub-wizard" class="wizard" aria-labelledby="pub-wiz-title">
+  <div class="wiz-head"><h2 id="pub-wiz-title">Nouvelle publication</h2><button id="pub-wiz-close" class="icon-btn" type="button" aria-label="Fermer"><svg class="ic" aria-hidden="true"><use href="icons.svg#i-x"/></svg></button></div>
+  <ol id="pub-steps" class="wiz-steps" aria-label="Étapes"></ol>
+  <div id="pub-wiz-body" class="wiz-body" tabindex="-1"></div>
+  <p id="pub-wiz-error" class="notice err hidden" role="alert"></p>
+  <div class="dialog-actions wiz-actions"><button id="pub-wiz-back" class="btn" type="button">Précédent</button><button id="pub-wiz-next" class="btn primary" type="button">Continuer</button></div>
+</dialog>
 <div id="kiosk-bar" class="kiosk-bar hidden"><time id="kiosk-clock"></time><span id="kiosk-updated" class="muted"></span>
   <button id="kiosk-exit" class="btn sm" type="button" data-icon="x">Quitter le mode kiosque</button></div>
 <script src="ui.js"></script>
@@ -1697,6 +1745,7 @@
 <script src="ops3.js"></script>
 <script src="ops4.js"></script>
 <script src="ops5.js"></script>
+<script src="publish.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

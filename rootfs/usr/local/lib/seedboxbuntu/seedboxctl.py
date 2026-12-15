@@ -74,6 +74,7 @@ opérations sont idempotentes : « provision » rapproche l'état réel des appl
   seedboxctl guestquota show|default|quota|...  quotas de lecture par compte invité
   seedboxctl energy show|sample|standby|set   veille des disques et coût par To
   seedboxctl aggregator show|sync|sources|add|config|send   catalogue des releases par œuvre (Prowlarr, Jackett, Torznab)
+  seedboxctl publish show|token|browse|create|prepare|analyse|send|seed|forget   publication sur Veldra (veldra-upload) et mise en seed
   seedboxctl bans show|unban|ban|ignore|set      fail2ban : adresses bannies, adresses ignorées, seuils
   seedboxctl space show|scan|fix                 où est passé l'espace disque, et correctifs sûrs
   seedboxctl subdomains show|check|set|off|rename|enable|disable   chaque application sur son sous-domaine (radarr.exemple.fr)
@@ -400,6 +401,10 @@ def apppasswords():
 
 def aggregator():
     return _lazy("aggregator")
+
+
+def publish():
+    return _lazy("publish")
 
 
 def bans():
@@ -3201,6 +3206,24 @@ def main():
     sd_rename.add_argument("name", nargs="?", default="")
     for name in ("enable", "disable"):
         sd.add_parser(name).add_argument("app")
+    pb = commands.add_parser("publish", help="publication sur Veldra et mise en seed").add_subparsers(dest="action", required=True)
+    for name in ("show", "lots", "image", "create"):
+        pb.add_parser(name)
+    pb.add_parser("token", help="jeton d'API lu sur l'entrée standard (vide : le retire)")
+    pb_set = pb.add_parser("set")
+    pb_set.add_argument("key")
+    pb_set.add_argument("value")
+    pb_browse = pb.add_parser("browse")
+    pb_browse.add_argument("root")
+    pb_browse.add_argument("path", nargs="?", default="")
+    for name in ("prepare", "analyse", "seed", "forget", "view"):
+        pb.add_parser(name).add_argument("id")
+    pb_tool = pb.add_parser("tool", help="version de veldra-upload : recherche et installation des mises à jour")
+    pb_tool.add_argument("step", nargs="?", default="show", choices=("show", "check", "update", "revert"))
+    pb_tool.add_argument("--auto", action="store_true", help=argparse.SUPPRESS)
+    pb_send = pb.add_parser("send")
+    pb_send.add_argument("id")
+    pb_send.add_argument("--no-seed", action="store_true", help="publier sans ajouter les torrents à qBittorrent")
     ag = commands.add_parser("aggregator", help="catalogue des releases par œuvre").add_subparsers(dest="action", required=True)
     for name in ("show", "sources", "purge"):
         ag.add_parser(name)
@@ -3927,6 +3950,11 @@ def main():
             module.unignore(args.address)
         else:
             module.save(args.ban_minutes, args.window_minutes, args.retries, args.increment, args.max_hours)
+    elif args.command == "publish":
+        text = sys.stdin.read() if args.action in ("token", "create") and not sys.stdin.isatty() else ""
+        if args.action == "token" and not text:
+            text = getpass.getpass("Jeton d'API (vide : le retirer) : ")
+        print(json.dumps(publish().run_cli(args, text), indent=2, ensure_ascii=False, default=str))
     elif args.command == "aggregator":
         module = aggregator()
         if args.action == "show":

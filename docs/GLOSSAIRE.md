@@ -38,6 +38,9 @@ interdit n'apparaît dans un libellé de bouton.
 | Sauvegarder | `download` | Réservé aux sauvegardes du serveur. |
 | Importer | `upload` | Faire entrer des données dans l’appliance. |
 | Envoyer | `send` | Transmettre vers l’extérieur : message, copie hors serveur. |
+| Publier | `send` | Mettre un torrent en ligne sur un tracker : définitif, avec confirmation. |
+| Préparer | `play` | Créer ce qu’une opération demande (fichiers, .torrent) et la simuler, sans rien envoyer. |
+| Mettre en seed | `play` | Ajouter un torrent à qBittorrent sur des fichiers déjà présents, pour le partager. |
 | Mettre à jour | `upload` | Installer une version plus récente. |
 | Revenir | `undo` | Rétablir la version précédente. |
 | Restaurer | `undo` | Remettre des données depuis une sauvegarde. |
