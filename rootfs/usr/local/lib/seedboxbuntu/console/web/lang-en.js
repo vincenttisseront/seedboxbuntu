@@ -2440,6 +2440,10 @@ Object.assign(window.I18N_EN, {
   "Une archive ZIP par élément": "One ZIP archive per item",
   "Chaque dossier ou fichier choisi devient sa propre archive .zip sans compression, nommée comme lui, et chaque archive un torrent. Les archives sont écrites dans publications/ sur le volume de chaque élément ; elles consomment aussi l’espace deux fois.": "Each chosen folder or file becomes its own uncompressed .zip archive, named after it, and each archive a torrent. The archives are written to publications/ on each item's volume; they also use the space twice.",
   "Archives créées": "Archives created",
+  "Continuer en arrière-plan": "Continue in the background",
+  "La préparation continue sur le serveur : une notification vous prévient à la fin, et le lot se reprend depuis la page Publication.": "The preparation carries on on the server: a notification tells you when it ends, and the batch can be resumed from the Publishing page.",
+  "L’archive est lue puis écrite sur le même partage : le débit dépend du réseau et des disques du NAS. Son .torrent est calculé pendant l’écriture, sans relecture.": "The archive is read then written on the same share: the speed depends on the network and the NAS disks. Its .torrent is computed while writing, with no second read.",
+  "La préparation continue en arrière-plan : une notification vous prévient à la fin.": "The preparation carries on in the background: a notification tells you when it ends.",
   "nom en double": "duplicate name",
   "Deux éléments donneraient la même archive : retirez l’un d’eux de la sélection, ou faites deux lots.": "Two items would give the same archive: remove one of them from the selection, or make two batches.",
   "brouillon": "draft",
@@ -2591,5 +2595,7 @@ window.I18N_PATTERNS.push(
   P(/^Revenir à (\S+)$/, (a) => `Revert to ${a}`),
   P(/^veldra-upload (\S+) est construit sur le serveur puis essayé\. S’il passe l’essai, il remplace (\S+) pour les prochaines préparations et publications ; sinon rien ne change\.$/, (a, b) => `veldra-upload ${a} is built on the server, then tried. If it passes the trial, it replaces ${b} for the next preparations and uploads; otherwise nothing changes.`),
   P(/^veldra-upload (\S+) reprend la place de (\S+)\.$/, (a, b) => `veldra-upload ${a} takes the place of ${b} again.`),
-  P(/^Rédaction en cours : (\d+) \/ (\d+)$/, (a, b) => `Writing in progress: ${a} / ${b}`)
+  P(/^Rédaction en cours : (\d+) \/ (\d+)$/, (a, b) => `Writing in progress: ${a} / ${b}`),
+  P(/^· (.+)\/s · reste (.+)$/, (a, b) => `· ${a}/s · ${b} left`),
+  P(/^(Publication préparée|Simulation terminée|Publication terminée) : (.+)$/, (a, b) => `${{ 'Publication préparée': 'Upload prepared', 'Simulation terminée': 'Dry run finished', 'Publication terminée': 'Upload finished' }[a]}: ${b}`)
 );
