@@ -415,6 +415,10 @@ dialog.wizard>.notice{margin:0 var(--pad-card) var(--sp-3)}
 .pub-review td{vertical-align:top}
 .pub-review td input,.pub-review td select{width:100%;min-width:150px}
 .pub-title{min-width:240px}
+.pub-cat{min-width:200px}.pub-attrs{display:flex;flex-direction:column;gap:var(--sp-2);margin-top:var(--sp-2)}
+.pub-attr{display:flex;flex-direction:column;gap:var(--sp-1)}.pub-attr label{display:flex;flex-direction:column;gap:2px;margin:0;font-size:var(--fs-sm)}
+.pub-attr .btn{align-self:flex-start}.pub-attrs details summary{cursor:pointer;color:var(--muted);font-size:var(--fs-sm)}.pub-attrs p{margin:0}
+.pub-attr-name{font-size:var(--fs-sm)}.pub-checks{display:flex;flex-wrap:wrap;gap:var(--sp-1) var(--sp-3)}.pub-attr .pub-checks label.check{flex-direction:row;gap:0;font-size:var(--fs-sm)}.pub-review td .pub-checks input{width:16px;min-width:0;flex:none}
 .pub-title details{margin-top:var(--sp-1)}
 .pub-title summary{cursor:pointer;color:var(--muted);font-size:var(--fs-sm)}
 .pub-title textarea{margin-top:var(--sp-1);font-family:var(--font)}

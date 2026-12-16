@@ -2441,6 +2441,14 @@ Object.assign(window.I18N_EN, {
   "Chaque dossier ou fichier choisi devient sa propre archive .zip sans compression, nommée comme lui, et chaque archive un torrent. Les archives sont écrites dans publications/ sur le volume de chaque élément ; elles consomment aussi l’espace deux fois.": "Each chosen folder or file becomes its own uncompressed .zip archive, named after it, and each archive a torrent. The archives are written to publications/ on each item's volume; they also use the space twice.",
   "Archives créées": "Archives created",
   "Continuer en arrière-plan": "Continue in the background",
+  "Appliquer partout": "Apply to all",
+  "Reprendre ce choix sur toutes les lignes de la même catégorie": "Copy this choice to every line of the same category",
+  "Valeur reprise sur les lignes de la même catégorie.": "Value copied to the lines of the same category.",
+  "Proposé d’après le titre": "Suggested from the title",
+  "Autres attributs": "Other attributes",
+  " · plusieurs choix possibles": " · several choices allowed",
+  "Vides : reconnus automatiquement (nom, NFO, MediaInfo).": "Empty: recognised automatically (name, NFO, MediaInfo).",
+  "* exigé par le site pour cette catégorie": "* required by the site for this category",
   "La préparation a été interrompue": "The preparation was interrupted",
   "préparation interrompue (redémarrage du serveur ou de la console ?) : réessayez, le travail déjà fait est gardé": "preparation interrupted (server or console restart?): try again, the work already done is kept",
   "simulation interrompue (redémarrage du serveur ou de la console ?) : réessayez": "dry run interrupted (server or console restart?): try again",
@@ -2599,6 +2607,8 @@ window.I18N_PATTERNS.push(
   P(/^veldra-upload (\S+) est construit sur le serveur puis essayé\. S’il passe l’essai, il remplace (\S+) pour les prochaines préparations et publications ; sinon rien ne change\.$/, (a, b) => `veldra-upload ${a} is built on the server, then tried. If it passes the trial, it replaces ${b} for the next preparations and uploads; otherwise nothing changes.`),
   P(/^veldra-upload (\S+) reprend la place de (\S+)\.$/, (a, b) => `veldra-upload ${a} takes the place of ${b} again.`),
   P(/^Rédaction en cours : (\d+) \/ (\d+)$/, (a, b) => `Writing in progress: ${a} / ${b}`),
+  P(/^attribut obligatoire manquant : (.+) ; choisissez-le sous la catégorie$/, (a) => `required attribute missing: ${a}; choose it under the category`),
+  P(/^attributs obligatoires manquants : (.+) ; choisissez-les sous la catégorie$/, (a) => `required attributes missing: ${a}; choose them under the category`),
   P(/^· (.+)\/s · reste (.+)$/, (a, b) => `· ${a}/s · ${b} left`),
   P(/^(Publication préparée|Simulation terminée|Publication terminée) : (.+)$/, (a, b) => `${{ 'Publication préparée': 'Upload prepared', 'Simulation terminée': 'Dry run finished', 'Publication terminée': 'Upload finished' }[a]}: ${b}`)
 );

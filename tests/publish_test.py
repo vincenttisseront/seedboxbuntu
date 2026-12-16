@@ -360,6 +360,12 @@ class FakeSite(http.server.BaseHTTPRequestHandler):
         if path == "/api/v1/categories":
             return self.reply(200, {"items": [{"id": 1, "slug": "films", "name": "Films", "can_upload": True},
                                               {"id": 2, "slug": "documentaires", "name": "Documentaires", "can_upload": True},
+                                              {"id": 4, "slug": "jeux-video", "name": "Jeux vidéo", "can_upload": True, "attributes": [
+                                                  {"id": 30, "slug": "plateforme", "name": "Plateforme", "required": True, "values": [
+                                                      {"id": 301, "slug": "nintendo-ds", "name": "Nintendo DS"}, {"id": 302, "slug": "gba", "name": "Game Boy Advance"}]},
+                                                  {"id": 31, "slug": "contenu", "name": "Contenu", "required": True, "multiple": True, "values": [
+                                                      {"id": 311, "slug": "roms", "name": "ROMs"}, {"id": 312, "slug": "iso", "name": "ISO"}]},
+                                                  {"id": 32, "slug": "langue", "name": "Langue", "values": [{"id": 321, "slug": "fr", "name": "Français"}]}]},
                                               {"id": 9, "slug": "xxx", "name": "Adulte", "can_upload": False}]})
         if path.startswith("/api/v1/torrents/seed-status"):
             return self.reply(200, {"items": {}})
@@ -430,7 +436,10 @@ else:
           and "CLE-PERSONNELLE" not in pb.ACCOUNT_FILE.read_text(), saved["account"])
     check("jeton : fichier 0600", oct(pb.TOKEN_FILE.stat().st_mode & 0o777) == "0o600")
     cats = pb.categories(force=True)
-    check("catégories : seulement celles où le compte peut publier", [c["slug"] for c in cats] == ["films", "documentaires"], cats)
+    check("catégories : seulement celles où le compte peut publier", [c["slug"] for c in cats] == ["films", "documentaires", "jeux-video"], cats)
+    games = cats[2]["groups"]
+    check("catégories : attributs lus, obligatoires et multiples repérés", [(g["name"], g["required"], g["multiple"], len(g["values"])) for g in games]
+          == [("Plateforme", True, False, 2), ("Contenu", True, True, 2), ("Langue", False, False, 1)], games)
     over = pb.overview()
     check("vue d'ensemble : ni jeton ni clé d'annonce", "atlas_jeton" not in json.dumps(over) and "CLE-PERSONNELLE" not in json.dumps(over))
 
@@ -497,6 +506,25 @@ else:
     check("publication sans mise en seed : rien ajouté à qBittorrent", zsent["published"] == 1 and len(qbit.added) == 3)
     pb.forget(zip_id)
     check("oubli d'un lot publié : l'archive partagée reste", (storage / "publications/Pack Bonus.zip").exists())
+    # attributs exigés par la catégorie (Plateforme, Contenu…) : choisis dans l'assistant, passés à veldra-upload
+    game_id = pb.create([src("media/movies/Bonus/Making.of.mkv")], "each")["id"]
+    pb.prepare(game_id, runner=run_local)
+    pb.edit(game_id, [{"key": "i1", "category": "jeux-video"}])
+    missing = pb.analyse(game_id, runner=run_local)["items"][0]
+    check("attributs : ligne à corriger tant qu'ils manquent, message sans double-clic", missing["status"] in ("skipped", "invalid")
+          and "Plateforme" in missing["message"] and "Contenu" in missing["message"] and "double-cliquez" not in missing["message"]
+          and "choisissez-les sous la catégorie" in missing["message"], missing)
+    check("attributs : identifiants invalides refusés", fails(pb.edit, game_id, [{"key": "i1", "attributes": ["x"]}]) is not None
+          and fails(pb.edit, game_id, [{"key": "i1", "attributes": "301"}]) is not None)
+    pb.edit(game_id, [{"key": "i1", "attributes": [311, 301, 312, 301]}])
+    check("attributs : gardés sans doublon", pb.load_lot(game_id)["items"][0]["attributes"] == [301, 311, 312] and pb.load_lot(game_id)["needs_analysis"])
+    chosen = pb.analyse(game_id, runner=run_local)["items"][0]
+    check("attributs : ligne prête une fois choisis", chosen["status"] == "dry-run", chosen)
+    sheet = next(pb.work_dir(game_id).rglob("lot.csv")).read_text()
+    check("attributs : colonne attributes du CSV", "attributes" in sheet.splitlines()[0] and "301,311,312" in sheet, sheet)
+    gsent = pb.send(game_id, seed_after=False, runner=run_local, qbit=qbit, docker=lambda *a, **k: None)
+    check("attributs : envoyés au site", gsent["published"] == 1 and all(v in SITE["uploads"][-1] for v in (b"301", b"311", b"312")))
+    pb.forget(game_id)
     # reprise d'une création de torrents coupée : on complète, sans refaire ceux déjà créés
     part_id = pb.create([src("media/movies/Bonus/Making.of.mkv"), src("media/movies/Bonus/Interview.mkv")])["id"]
     creer = []

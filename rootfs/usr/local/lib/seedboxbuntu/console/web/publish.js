@@ -38,7 +38,7 @@ async function loadPublication() {
   for (const name of ['base_url', 'tmdb_mode', 'seed_check', 'qbit_category']) form.elements[name].value = data.settings[name];
   form.elements.auto_seed.checked = Boolean(data.settings.auto_seed);
   $('pub-default-category').replaceChildren(el('option', { value: '' }, 'Règles de veldra-upload'),
-    ...data.categories.map((c) => el('option', { value: c.slug || String(c.id) }, c.name)));
+    ...data.categories.map((c) => el('option', { class: 'no-i18n', value: c.slug || String(c.id) }, c.name)));
   form.elements.default_category.value = data.settings.default_category || '';
   renderPubTool(data.tool);
   renderPubLots(data.lots);
@@ -544,20 +544,21 @@ function pubReviewStep() {
     const [label, kind] = pubResult(item.status);
     const title = el('input', { value: item.title, maxlength: '250', 'aria-label': `Titre de ${item.torrent}`, 'data-key': item.key, 'data-field': 'title', ...(locked ? { disabled: '' } : {}) });
     const category = el('select', { 'aria-label': `Catégorie de ${item.torrent}`, 'data-key': item.key, 'data-field': 'category', ...(locked ? { disabled: '' } : {}) },
-      el('option', { value: '' }, 'Automatique'), ...cats.map((c) => el('option', { value: c.slug || String(c.id) }, c.name)));
+      el('option', { value: '' }, 'Automatique'), ...cats.map((c) => el('option', { class: 'no-i18n', value: c.slug || String(c.id) }, c.name)));
     category.value = item.category || '';
     if (item.category && category.value !== item.category) category.append(el('option', { value: item.category, selected: '' }, item.category));
     const description = el('textarea', { rows: '4', maxlength: '20000', 'aria-label': `Description de ${item.torrent}`, 'data-key': item.key, 'data-field': 'description',
       placeholder: 'Vide : description automatique (fiche TMDB ou gabarit). Sinon, 20 caractères au moins.', ...(locked ? { disabled: '' } : {}) });
     description.value = item.description || '';
-    for (const field of [title, category, description]) field.addEventListener(field.tagName === 'SELECT' ? 'change' : 'input', mark);
+    for (const field of [title, description]) field.addEventListener('input', mark);
+    category.addEventListener('change', () => { pubCapture(); PUB.dirty = true; renderPubWizard(); });
     return el('tr', {},
       el('td', { class: 'pub-title' }, title, el('details', item.described && !PUB_DONE.includes(item.status) ? { open: '' } : {}, el('summary', {}, 'Description'), description,
         ai.enabled && !PUB_DONE.includes(item.status) ? el('button', { class: 'btn sm', type: 'button', 'data-icon': 'pencil', ...(writing ? { disabled: '' } : {}),
           onclick: () => pubDescribe([item.key], true) }, item.description ? 'Rédiger à nouveau avec l’IA' : 'Rédiger avec l’IA') : null,
         item.described ? el('p', { class: 'muted small' }, 'Rédigée par l’IA : relisez-la avant de publier.') : null),
         el('div', { class: 'muted small path no-i18n' }, item.torrent)),
-      el('td', {}, category),
+      el('td', { class: 'pub-cat' }, category, pubAttrFields(item, locked, mark)),
       el('td', { class: 'nowrap' }, fmtSize(item.size)),
       el('td', {}, pill(label, kind), item.message && item.status !== 'dry-run' ? el('div', { class: 'muted small' }, item.message) : null));
   });
@@ -578,10 +579,82 @@ function pubRows() {
   const rows = {};
   for (const field of $('pub-wiz-body').querySelectorAll('[data-key]')) {
     if (field.disabled) continue;
-    rows[field.dataset.key] = rows[field.dataset.key] || { key: field.dataset.key };
-    rows[field.dataset.key][field.dataset.field] = field.value;
+    const row = rows[field.dataset.key] = rows[field.dataset.key] || { key: field.dataset.key };
+    if (field.dataset.field === 'attr') {
+      const values = field.tagName === 'SELECT' ? [field.value] : field.checked ? [field.value] : [];
+      row.attributes = (row.attributes || []).concat(values.map(Number).filter(Boolean));
+    } else {
+      row[field.dataset.field] = field.value;
+      if (field.dataset.field === 'category') row.attributes = row.attributes || [];   // une catégorie sans attribut les efface
+    }
   }
   return Object.values(rows);
+}
+
+/** Recopie les saisies en cours dans le lot affiché, pour redessiner l'étape sans les perdre (changement de catégorie). */
+function pubCapture() {
+  for (const row of pubRows()) Object.assign(PUB.lot.items.find((i) => i.key === row.key) || {}, row);
+}
+
+const pubNorm = (text) => String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const pubCategoryOf = (value) => (PUB.data.categories || []).find((c) => (c.slug || String(c.id)) === value || String(c.id) === value) || null;
+
+/** Valeur proposée d'après le titre : la plus longue contenue dans le titre, sinon la seule qui contienne le titre ; rien si c'est ambigu. */
+function pubGuess(group, title) {
+  const t = pubNorm(title);
+  const inside = group.values.filter((v) => pubNorm(v.name).length >= 2 && t.includes(pubNorm(v.name)));
+  if (inside.length) {
+    const best = Math.max(...inside.map((v) => pubNorm(v.name).length));
+    const longest = inside.filter((v) => pubNorm(v.name).length === best);
+    return longest.length === 1 ? longest[0] : null;
+  }
+  const around = t.length >= 3 ? group.values.filter((v) => pubNorm(v.name).includes(t)) : [];
+  return around.length === 1 ? around[0] : null;
+}
+
+/** Attributs de la catégorie d'une ligne : les obligatoires d'emblée, les autres repliés (vides : reconnus automatiquement). */
+function pubAttrFields(item, locked, mark) {
+  const category = pubCategoryOf(item.category);
+  const groups = (category && category.groups || []).filter((g) => g.values && g.values.length);
+  if (!groups.length) return null;
+  const chosen = new Set(item.attributes || []);
+  const shared = PUB.lot.items.filter((i) => i.category === item.category && !PUB_DONE.includes(i.status)).length > 1;
+  const field = (group) => {
+    const picked = group.values.filter((v) => chosen.has(v.id));
+    const guess = !picked.length && group.required && !group.multiple && !locked && item.status !== 'dry-run' ? pubGuess(group, item.title) : null;
+    if (guess && !PUB.dirty) { PUB.dirty = true; queueMicrotask(pubButtons); }
+    const data = { 'data-key': item.key, 'data-field': 'attr', 'data-group': String(group.id ?? group.slug), ...(locked ? { disabled: '' } : {}) };
+    // Plusieurs valeurs possibles : des cases à cocher ; une seule : une liste
+    const input = group.multiple
+      ? el('div', { class: 'pub-checks no-i18n', role: 'group', 'aria-label': group.name }, ...group.values.map((v) => {
+        const box = el('input', { type: 'checkbox', value: String(v.id), ...data, ...(chosen.has(v.id) ? { checked: '' } : {}) });
+        box.addEventListener('change', mark);
+        return el('label', { class: 'check' }, box, v.name);
+      }))
+      : el('select', { class: 'no-i18n', 'aria-label': group.name, ...data }, el('option', { value: '' }, '—'),
+        ...group.values.map((v) => el('option', { value: String(v.id), ...(chosen.has(v.id) || (guess && guess.id === v.id) ? { selected: '' } : {}) }, v.name)));
+    if (!group.multiple) input.addEventListener('change', mark);
+    const fields = () => (group.multiple ? [...input.querySelectorAll('input')] : [input]);
+    const copy = shared && !locked ? el('button', { class: 'btn sm', type: 'button', title: 'Reprendre ce choix sur toutes les lignes de la même catégorie', onclick: () => {
+      const values = new Set(fields().filter((f) => f.tagName === 'SELECT' || f.checked).map((f) => f.value));
+      for (const other of $('pub-wiz-body').querySelectorAll(`[data-field=attr][data-group="${CSS.escape(data['data-group'])}"]`)) {
+        if (fields().includes(other) || other.disabled || pubCategoryOf(PUB.lot.items.find((i) => i.key === other.dataset.key)?.category) !== category) continue;
+        if (other.tagName === 'SELECT') other.value = [...values][0] || '';
+        else other.checked = values.has(other.value);
+      }
+      mark();
+      toast('ok', 'Valeur reprise sur les lignes de la même catégorie.');
+    } }, 'Appliquer partout') : null;
+    return el('div', { class: 'pub-attr' }, group.multiple
+      ? el('div', { class: 'pub-attr-name' }, el('span', { class: 'no-i18n' }, group.name), group.required ? ' *' : '', el('span', { class: 'muted small' }, ' · plusieurs choix possibles'))
+      : el('label', {}, el('span', {}, el('span', { class: 'no-i18n' }, group.name), group.required ? ' *' : ''), input), group.multiple ? input : null,
+      guess ? el('span', { class: 'muted small' }, 'Proposé d’après le titre') : null, copy);
+  };
+  const required = groups.filter((g) => g.required);
+  const optional = groups.filter((g) => !g.required);
+  return el('div', { class: 'pub-attrs' }, ...required.map(field),
+    optional.length ? el('details', {}, el('summary', {}, 'Autres attributs'), el('p', { class: 'muted small' }, 'Vides : reconnus automatiquement (nom, NFO, MediaInfo).'), ...optional.map(field)) : null,
+    required.length ? el('p', { class: 'muted small' }, '* exigé par le site pour cette catégorie') : null);
 }
 
 function pubAiBlock(lot, ai, writing) {

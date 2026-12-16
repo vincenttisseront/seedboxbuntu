@@ -252,10 +252,54 @@ def account(force=False, candidate=None, getter=None):
     return info
 
 
+def _int(value):
+    try:
+        return int(value) if not isinstance(value, bool) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _attribute_group(raw, required=None):
+    """Groupe d'attributs d'une catégorie, lu comme veldra-upload (_parse_group) : id, slug, nom, obligatoire, multiple, valeurs."""
+    if not isinstance(raw, dict):
+        return None
+    values = []
+    for value in raw.get("values") or raw.get("options") or []:
+        if isinstance(value, dict) and _int(value.get("id")) is not None:
+            values.append({"id": _int(value["id"]), "slug": str(value.get("slug") or "")[:80],
+                           "name": str(value.get("name") or value.get("slug") or value["id"])[:120]})
+    group = {"id": _int(raw.get("id")), "slug": str(raw.get("slug") or raw.get("name") or "")[:80],
+             "name": str(raw.get("name") or raw.get("slug") or "")[:120],
+             "required": (raw.get("required", raw.get("is_required", False)) is not False) if required is None else required,
+             "multiple": raw.get("multiple", raw.get("is_multiple", False)) is True, "values": values[:500]}
+    return group if group["id"] is not None or group["slug"] else None
+
+
+def _attribute_groups(raw):
+    groups, seen = [], {}
+    sources = [(g, None) for key in ("attributes", "attribute_groups") for g in raw.get(key) or []]
+    sources += [(g, True) for g in raw.get("required_attributes") or [] if isinstance(g, dict)]
+    for item, required in sources:
+        group = _attribute_group(item, required)
+        if not group:
+            continue
+        key = f"id:{group['id']}" if group["id"] is not None else f"slug:{group['slug']}"
+        if key in seen:
+            seen[key]["required"] = seen[key]["required"] or group["required"]
+            known = {v["id"] for v in seen[key]["values"]}
+            seen[key]["values"] += [v for v in group["values"] if v["id"] not in known]
+            continue
+        seen[key] = group
+        groups.append(group)
+    return groups[:40]
+
+
 def categories(force=False, getter=None):
-    """Catégories du site où ce compte peut publier : [{id, slug, name}] (vide sans jeton)."""
+    """Catégories du site où ce compte peut publier : [{id, slug, name, groups}] (vide sans jeton). `groups` : attributs de la
+    catégorie (Plateforme, Contenu…), dont ceux que le site exige."""
     cached = _load(CATEGORIES_FILE)
-    if not force and cached and time.time() - cached.get("at", 0) < 6 * CACHE_SECONDS:
+    fresh = cached and all("groups" in c for c in cached.get("items", []))      # ancien cache sans attributs : relu
+    if not force and fresh and time.time() - cached.get("at", 0) < 6 * CACHE_SECONDS:
         return cached["items"]
     secret = token()
     if not secret:
@@ -269,7 +313,8 @@ def categories(force=False, getter=None):
     items = []
     for raw in data.get("items") or []:
         if isinstance(raw, dict) and isinstance(raw.get("id"), int) and raw.get("can_upload") is not False:
-            items.append({"id": raw["id"], "slug": str(raw.get("slug") or ""), "name": str(raw.get("name") or raw.get("slug") or raw["id"])})
+            items.append({"id": raw["id"], "slug": str(raw.get("slug") or ""), "name": str(raw.get("name") or raw.get("slug") or raw["id"]),
+                          "groups": _attribute_groups(raw)})
     _store(CATEGORIES_FILE, {"at": int(time.time()), "items": items})
     return items
 
@@ -1147,11 +1192,13 @@ def create_torrents(lot, runner=None):
 def _write_csv(lot, group):
     path = work_dir(lot["id"]) / group / "lot.csv"
     with open(path, "w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=["file", "title", "category", "description"])
+        writer = csv.DictWriter(handle, fieldnames=["file", "title", "category", "description", "attributes"])
         writer.writeheader()
         for item in lot["items"]:
             if item["group"] == group:
-                writer.writerow({"file": item["torrent"], "title": item["title"], "category": item["category"], "description": item["description"]})
+                # Attributs choisis dans l'assistant : identifiants de valeurs, prioritaires sur la reconnaissance automatique
+                writer.writerow({"file": item["torrent"], "title": item["title"], "category": item["category"], "description": item["description"],
+                                 "attributes": ",".join(str(a) for a in item.get("attributes") or [])})
     _chown(path)
 
 
@@ -1193,10 +1240,15 @@ MESSAGES = (("aucune catégorie résolue", "aucune catégorie reconnue : choisis
 
 
 def _message(text):
-    """Messages de veldra-upload qui parlent de ses options de ligne de commande : reformulés pour l'assistant."""
+    """Messages de veldra-upload qui parlent de sa fenêtre ou de ses options : reformulés pour l'assistant."""
     for start, replacement in MESSAGES:
         if text.startswith(start):
             return replacement
+    missing = re.match(r"attribut obligatoire manquant : (.+?) \(double-cliquez sur la ligne pour le choisir\)", text)
+    if missing:
+        names = missing.group(1)
+        return f"attribut{'s' if ',' in names else ''} obligatoire{'s' if ',' in names else ''} manquant{'s' if ',' in names else ''} : {names} ; " \
+               f"choisissez-{'les' if ',' in names else 'le'} sous la catégorie"
     return text
 
 
@@ -1296,7 +1348,7 @@ def analyse(lot_id, runner=None):
 
 
 def edit(lot_id, rows):
-    """Corrections de l'assistant : titre, catégorie, description. Une nouvelle simulation suit (analyse)."""
+    """Corrections de l'assistant : titre, catégorie, description, attributs. Une nouvelle simulation suit (analyse)."""
     if not isinstance(rows, list):
         raise ctl.SeedboxError("corrections invalides")
     with _LotLock(lot_id):
@@ -1319,9 +1371,13 @@ def edit(lot_id, rows):
                 raise ctl.SeedboxError("catégorie : identifiant (slug) ou numéro")
             if description and not 20 <= len(description) <= 20000:
                 raise ctl.SeedboxError("description : vide (gabarit automatique) ou 20 à 20 000 caractères")
-            if (title, category, description) != (item["title"], item["category"], item["description"]):
+            attributes = row.get("attributes", item.get("attributes") or [])
+            if not isinstance(attributes, list) or len(attributes) > 60 or any(_int(a) is None or not 0 < _int(a) < 10**9 for a in attributes):
+                raise ctl.SeedboxError("attributs : identifiants de valeurs du site")
+            attributes = sorted({_int(a) for a in attributes})
+            if (title, category, description, attributes) != (item["title"], item["category"], item["description"], item.get("attributes") or []):
                 lot["needs_analysis"] = True
-            item.update({"title": title, "category": category, "description": description})
+            item.update({"title": title, "category": category, "description": description, "attributes": attributes})
         store_lot(lot)
         return view(lot)
 
