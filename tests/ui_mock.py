@@ -169,7 +169,11 @@ def route(p, q, role="admin", PREFS=None):
             {"path": "/data/media/films/Dune (2)/dune.mkv", "size": 5e9, "quality": "WEBDL-1080p", "volume": "local", "app": "radarr"}]}], "versions_total": 1, "versions_saving": 4e9}
     if p == "/api/publish": return {"settings": {"base_url": "https://veldra.cc", "tmdb_mode": "site", "seed_check": "rapide", "qbit_category": "publication", "auto_seed": True, "default_category": ""},
         "token_set": True, "account": {"username": "vincent", "role": "Membre", "can_upload": True, "blocked": "", "announce": True, "at": now},
-        "categories": [{"id": 1, "slug": "films", "name": "Films"}, {"id": 2, "slug": "series", "name": "Séries"}, {"id": 3, "slug": "documentaires", "name": "Documentaires"}],
+        "categories": [{"id": 1, "slug": "films", "name": "Films"}, {"id": 2, "slug": "series", "name": "Séries"}, {"id": 3, "slug": "documentaires", "name": "Documentaires"},
+                       {"id": 4, "slug": "jeux-video", "name": "Jeux vidéo", "groups": [
+                           {"id": 30, "slug": "plateforme", "name": "Plateforme", "required": True, "multiple": False, "values": [{"id": 301, "slug": "nintendo-ds", "name": "Nintendo DS"}, {"id": 302, "slug": "gba", "name": "Game Boy Advance"}]},
+                           {"id": 31, "slug": "contenu", "name": "Contenu", "required": True, "multiple": True, "values": [{"id": 311, "slug": "roms", "name": "ROMs"}, {"id": 312, "slug": "iso", "name": "ISO"}]},
+                           {"id": 32, "slug": "langue", "name": "Langue", "required": False, "multiple": False, "values": [{"id": 321, "slug": "fr", "name": "Français"}]}]}],
         "roots": [{"id": "local", "label": "Stockage local"}, {"id": "nas", "label": "Partage nas"}], "folder": "publications", "groupings": ["each", "links", "zip"],
         "tool": PUB_TOOL, "ai": {"enabled": True, "model": "llama3.1:8b"},
         "lots": [{"id": "20261214-201500-ab12", "created": now - 3600, "state": "sent", "state_label": "publié", "grouping": "each", "name": "", "sources": 2, "items": 2, "published": 2, "first": "Film Démo (2024)", "error": ""},
@@ -178,11 +182,13 @@ def route(p, q, role="admin", PREFS=None):
         {"name": "Film Démo (2024)", "kind": "dir", "size": None, "mtime": now - 86400}, {"name": "Bonus", "kind": "dir", "size": None, "mtime": now - 7200},
         {"name": "Docu.Demo.2023.1080p.mkv", "kind": "file", "size": 4.2e9, "mtime": now - 3600}]}
     if p == "/api/publish/lot": return {"id": "20261213-101500-cd34", "created": now - 86400, "updated": now - 80000, "user": "vincent", "grouping": "each", "name": "", "state": "ready", "state_label": "prêt à publier",
-        "progress": {}, "error": "", "published": 0, "generated": [], "busy": False, "counts": {"dry-run": 1, "skipped": 1}, "sources": [{"root": "local", "path": "media/movies/Film Démo (2024)", "is_file": False}],
+        "progress": {}, "error": "", "published": 0, "generated": [], "busy": False, "counts": {"dry-run": 1, "skipped": 2}, "sources": [{"root": "local", "path": "media/movies/Film Démo (2024)", "is_file": False}],
         "items": [{"key": "i1", "content": "/data/media/movies/Film Démo (2024)", "data_dir": "/data/media/movies", "group": "g1", "torrent": "Film Démo (2024).torrent", "info_hash": "a" * 40, "size": 4.4e9,
                    "title": "Film Démo (2024) 1080p", "category": "films", "description": "", "status": "dry-run", "message": "", "site_id": "", "seed": "", "qbit": None},
                   {"key": "i2", "content": "/data/downloads/complete/Docu.Demo.2023.1080p.mkv", "data_dir": "/data/downloads/complete", "group": "g2", "torrent": "Docu.Demo.2023.1080p.mkv.torrent", "info_hash": "b" * 40, "size": 4.2e9,
-                   "title": "Docu.Demo.2023.1080p", "category": "", "description": "", "status": "skipped", "message": "aucune catégorie reconnue : choisissez-la dans la liste", "site_id": "", "seed": "", "qbit": None}]}
+                   "title": "Docu.Demo.2023.1080p", "category": "", "description": "", "status": "skipped", "message": "aucune catégorie reconnue : choisissez-la dans la liste", "site_id": "", "seed": "", "qbit": None},
+                  {"key": "i3", "content": "/data/publications/Game Boy Advance.zip", "data_dir": "/data/publications", "group": "g3", "torrent": "Game Boy Advance.zip.torrent", "info_hash": "c" * 40, "size": 1.1e9,
+                   "title": "Game Boy Advance", "category": "jeux-video", "description": "", "attributes": [], "status": "skipped", "message": "attributs obligatoires manquants : Plateforme, Contenu ; choisissez-les sous la catégorie", "site_id": "", "seed": "", "qbit": None}]}
     if p == "/api/aggregator/picks": return {"picks": [{"id": 1, "title": "Film Démo", "torrent_title": "Film.Demo.2026.1080p", "tracker": "tk.tr4ker.net", "size": 4 << 30, "seeders": 2, "leechers": 14, "age_hours": 3, "score": 9.0, "why": ""}]}
     if p == "/api/repoint": return {"enabled": True, "plans": [{"hash": "h1", "name": "Film.2020", "size": 4 << 30, "save_new": "/shares/nas/movies"}], "skipped": [], "saving": 4 << 30, "note": "", "last": None}
     if p == "/api/seeddiag": return {"running": True, "at": now, "summary": {"connection": "firewalled", "port": 6881, "forwarded_port": 51413, "up_speed": 0, "torrents": 40, "states": {"stalledUP": 30}},

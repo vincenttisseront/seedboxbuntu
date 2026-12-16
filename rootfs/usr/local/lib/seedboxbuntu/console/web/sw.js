@@ -1,7 +1,7 @@
 // Service worker de la console : garde l'interface (HTML, CSS, JS, polices, icônes) pour qu'elle
 // s'ouvre même sans réseau. Les données (/api) ne sont jamais mises en cache : elles viennent
 // toujours du serveur, et sans réseau l'interface le dit.
-const VERSION = 'v7';
+const VERSION = 'v8';
 const CACHE = `seedbox-console-${VERSION}`;
 const SHELL = ['./', 'tokens.css', 'app.css', 'display.js', 'i18n.js', 'lang-en.js', 'ui.js', 'features.js', 'pages.js', 'extras.js', 'ops.js', 'ops2.js', 'ops3.js', 'ops4.js', 'ops5.js', 'publish.js', 'app.js', 'icons.svg', 'logo.svg', 'icon-192.png', 'manifest.webmanifest'];
 
