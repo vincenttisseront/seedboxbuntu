@@ -1273,23 +1273,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/publish/create":
             lot = module.create(data.get("sources"), str(data.get("grouping", "each")), str(data.get("name", ""))[:200],
                                 self.headers.get("Remote-User", ""))
-            return self.send_json({"lot": lot, "job": start_job("Préparation de la publication", ["publish", "prepare", lot["id"]])})
+            return self.send_json({"lot": lot, "job": start_job("Préparation de la publication", ["publish", "detach", "prepare", lot["id"]])})
         if path == "/api/publish/edit":
             lot = module.edit(lot_id, data.get("rows") or [])
-            return self.send_json({"lot": lot, "job": start_job("Simulation de la publication", ["publish", "analyse", lot["id"]])})
+            return self.send_json({"lot": lot, "job": start_job("Simulation de la publication", ["publish", "detach", "analyse", lot["id"]])})
         if path == "/api/publish/describe":
             lot = module.edit(lot_id, data.get("rows") or [])          # les saisies en cours sont gardées avant la rédaction
             keys = [str(k) for k in data.get("keys") or [] if re.fullmatch(r"i\d{1,4}", str(k))]
-            argv = ["publish", "describe", lot["id"]] + (["--keys", ",".join(keys)] if keys else []) + (["--overwrite"] if data.get("overwrite") else [])
+            argv = ["publish", "detach", "describe", lot["id"]] + (["--keys", ",".join(keys)] if keys else []) + (["--overwrite"] if data.get("overwrite") else [])
             return self.send_json({"lot": lot, "job": start_job("Descriptions par l'IA", argv)})
         if path == "/api/publish/retry":
             lot = module.lot_view(lot_id)
-            step = "analyse" if lot["items"] else "prepare"
+            step = "analyse" if lot["complete"] else "prepare"
             return self.send_json({"lot": lot, "job": start_job("Préparation de la publication" if step == "prepare" else "Simulation de la publication",
-                                                                ["publish", step, lot["id"]])})
+                                                                ["publish", "detach", step, lot["id"]])})
         if path == "/api/publish/send":
             module.lot_view(lot_id)                     # lot connu, sinon erreur tout de suite
-            argv = ["publish", "send", lot_id] + ([] if data.get("seed", True) else ["--no-seed"])
+            argv = ["publish", "detach", "send", lot_id] + ([] if data.get("seed", True) else ["--no-seed"])
             return self.send_json({"job": start_job("Publication sur Veldra", argv)})
         if path == "/api/publish/seed":
             keys = data.get("keys")

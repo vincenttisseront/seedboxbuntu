@@ -578,12 +578,15 @@ def build_links(lot):
     entries = _entries(lot)
     target.parent.mkdir(parents=True, exist_ok=True)
     _chown(target.parent)
-    target.mkdir()
-    lot["generated"].append(item["content"])
+    target.mkdir(exist_ok=item["content"] in lot["generated"])       # reprise après une interruption : on complète le dossier
+    if item["content"] not in lot["generated"]:
+        lot["generated"].append(item["content"])
     store_lot(lot)
     for index, (path, arcname) in enumerate(entries, 1):
         destination = target / arcname
         destination.parent.mkdir(parents=True, exist_ok=True)
+        if destination.exists() and os.path.samefile(path, destination):
+            continue
         try:
             os.link(path, destination)
         except OSError as error:
@@ -712,13 +715,20 @@ def build_zip(lot, chunk=8 << 20, announce=None):
     grand = sum(need.values())
     done = 0
     lot.setdefault("prebuilt", {})
+    zipped = lot.setdefault("zipped", {})
     for index, (target, entries) in enumerate(planned, 1):
+        host = to_host(target)
+        if target in lot["prebuilt"] and host.is_file() and host.stat().st_size == zipped.get(target):
+            say(f"archive {index}/{len(planned)} déjà terminée : {host.name}")       # reprise après une interruption
+            done += sum(p.stat().st_size for p, _ in entries)
+            continue
         if len(planned) > 1:
             say(f"archive {index}/{len(planned)} : {Path(target).name}")
         written, torrent = _write_zip(lot, target, entries, chunk, done, grand, announce)
         done += written
         if torrent:
             lot["prebuilt"][target] = torrent
+            zipped[target] = host.stat().st_size
             store_lot(lot)
 
 
@@ -730,7 +740,8 @@ def _write_zip(lot, inner_target, entries, chunk, offset, grand, announce=None):
     expected = zip_size(entries)
     piece = piece_length(expected)
     partial = target.with_name(target.name + ".part")
-    lot["generated"].append(inner_target)
+    if inner_target not in lot["generated"]:
+        lot["generated"].append(inner_target)
     _set_progress(lot, "zip", offset, grand, target.name)
     written, last, last_time, said = 0, 0, time.time(), -1
     try:
@@ -1093,11 +1104,14 @@ def _torrents(folder):
 
 def create_torrents(lot, runner=None):
     """Un .torrent par contenu, rangé dans le dossier de son groupe (un groupe = un même dossier des données)."""
-    groups, items = {}, []
+    groups, items = {}, list(lot["items"])
     contents = _items_for(lot)
+    done = {i["content"] for i in items}
     for index, content in enumerate(contents, 1):
         data_dir = str(Path(content["content"]).parent)
         group = groups.setdefault(data_dir, f"g{len(groups) + 1}")
+        if content["content"] in done:        # reprise : ce torrent existe déjà
+            continue
         folder = work_dir(lot["id"]) / group
         folder.mkdir(exist_ok=True)
         _chown(folder)
@@ -1242,13 +1256,23 @@ def _need_account():
     return info
 
 
+def complete(lot):
+    """Tous les .torrent du lot existent (une préparation interrompue peut en avoir fait une partie)."""
+    return bool(lot["items"]) and len(lot["items"]) == len(_items_for(lot))
+
+
 def prepare(lot_id, runner=None, docker=None):
     """Liens ou archive, création des .torrent, puis simulation complète."""
     def work(lot):
-        if lot["items"]:
-            raise ctl.SeedboxError("ce lot est déjà préparé")
+        if complete(lot):
+            run_groups(lot, False, runner)    # reprise d'une préparation coupée pendant la simulation
+            return "ready"
         _need_account()
         ensure_image(docker)
+        if lot["items"]:                      # reprise : archives ou liens déjà faits, on complète les .torrent
+            create_torrents(lot, runner)
+            run_groups(lot, False, runner)
+            return "ready"
         if lot["grouping"] == "links":
             _set_progress(lot, "links", 0, 0, "liens physiques")
             build_links(lot)
@@ -1552,8 +1576,32 @@ def view(lot, live=False, qbit=None):
             "generated": lot.get("generated", []), "needs_analysis": bool(lot.get("needs_analysis"))}
 
 
+RUNNING = ("preparing", "analysing", "sending")
+INTERRUPTED = {"preparing": "préparation interrompue (redémarrage du serveur ou de la console ?) : réessayez, le travail déjà fait est gardé",
+               "analysing": "simulation interrompue (redémarrage du serveur ou de la console ?) : réessayez",
+               "sending": "publication interrompue (redémarrage du serveur ou de la console ?) : vérifiez sur le site ; une nouvelle publication "
+                          "ne renvoie pas un torrent déjà envoyé"}
+
+
+def _heal(lot):
+    """Un lot « en cours » dont aucune tâche ne tient plus le verrou a été coupé : il passe en erreur, avec de quoi reprendre."""
+    if lot["state"] not in RUNNING or busy(lot["id"]):
+        return lot
+    try:
+        with _LotLock(lot["id"]):
+            fresh = load_lot(lot["id"])
+            if fresh["state"] in RUNNING:
+                fresh.update({"state": "error", "error": INTERRUPTED[fresh["state"]], "progress": {}})
+                store_lot(fresh)
+                _notify(fresh, lot["state"], fresh["error"])
+            return fresh
+    except Busy:
+        return lot
+
+
 def lot_view(lot_id, qbit=None):
-    return {**view(load_lot(lot_id), live=True, qbit=qbit), "busy": busy(lot_id)}
+    lot = _heal(load_lot(lot_id))
+    return {**view(lot, live=True, qbit=qbit), "busy": busy(lot_id), "complete": complete(lot)}
 
 
 def lots(limit=30):
@@ -1561,6 +1609,7 @@ def lots(limit=30):
     for path in sorted(LOTS.glob("*/lot.json"), reverse=True)[:limit]:
         lot = _load(path)
         if lot:
+            lot = _heal(lot)
             found.append({"id": lot["id"], "created": lot["created"], "state": lot["state"], "state_label": STATUS.get(lot["state"], lot["state"]),
                           "grouping": lot["grouping"], "name": lot["name"], "sources": len(lot["sources"]), "items": len(lot["items"]),
                           "published": lot.get("published", 0), "first": Path(lot["sources"][0]["path"]).name if lot["sources"] else "",
@@ -1607,6 +1656,47 @@ def overview():
             "groupings": list(GROUPINGS), "folder": FOLDER}
 
 
+DETACHED = ("prepare", "analyse", "send", "describe")
+
+
+def detached_command(step, lot_id, extra, log):
+    """Étape lancée dans son propre service systemd : elle survit à un redémarrage de la console (mise à jour de l'appliance)."""
+    argv = [sys.executable, str(Path(__file__).resolve().parent / "seedboxctl.py"), "publish", step, lot_id, *extra]
+    unit = f"seedbox-publish-{lot_id}-{step}-{secrets.token_hex(2)}"
+    return ["systemd-run", "--quiet", "--collect", "--wait", f"--unit={unit}", f"--description=SeedBoxBuntu : publication {lot_id} ({step})",
+            "-E", "PYTHONUNBUFFERED=1", "-p", f"StandardOutput=append:{log}", "-p", f"StandardError=append:{log}", *argv]
+
+
+def detach(step, lot_id, extra=(), poll=0.5):
+    """Lance l'étape à part et recopie son journal ici (tiroir des tâches de la console) jusqu'à la fin ; code de sortie de l'étape."""
+    if step not in DETACHED:
+        raise ctl.SeedboxError("étape inconnue")
+    _lot_dir(lot_id)
+    extra = [str(e) for e in extra]
+    if not shutil.which("systemd-run") or os.environ.get("SB_NO_SYSTEMD_RUN"):
+        return subprocess.call([sys.executable, str(Path(__file__).resolve().parent / "seedboxctl.py"), "publish", step, lot_id, *extra])
+    log = LOTS / lot_id / "journal.log"
+    log.touch()
+    offset = log.stat().st_size
+    process = subprocess.Popen(detached_command(step, lot_id, extra, log), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.PIPE, text=True)
+    with open(log, errors="replace") as handle:
+        handle.seek(offset)
+        while True:
+            line = handle.readline()
+            if line:
+                print(line, end="", flush=True)
+                continue
+            if process.poll() is not None:
+                print(handle.read(), end="", flush=True)
+                break
+            time.sleep(poll)
+    error = process.stderr.read().strip()
+    if error:
+        print(error, flush=True)
+    return process.returncode
+
+
 def run_cli(args, stdin_text=""):
     """seedboxctl publish …"""
     action = args.action
@@ -1649,5 +1739,11 @@ def run_cli(args, stdin_text=""):
     if action == "describe":
         keys = [k for k in (args.keys or "").split(",") if k] or None
         return describe(args.id, keys, args.overwrite)
+    if action == "detach":
+        code = detach(args.step, args.id, args.rest)
+        if code:
+            raise ctl.SeedboxError(f"l'étape s'est terminée en erreur (code {code}) : voir le journal ci-dessus")
+        lot = load_lot(args.id)
+        return {"lot": lot["id"], "state": lot["state"]}
     raise ctl.SeedboxError("action inconnue")
 
