@@ -520,7 +520,7 @@ else:
     check("attributs : gardés sans doublon", pb.load_lot(game_id)["items"][0]["attributes"] == [301, 311, 312] and pb.load_lot(game_id)["needs_analysis"])
     chosen = pb.analyse(game_id, runner=run_local)["items"][0]
     check("attributs : ligne prête une fois choisis", chosen["status"] == "dry-run", chosen)
-    sheet = next(pb.work_dir(game_id).rglob("*.csv")).read_text()
+    sheet = next(pb.work_dir(game_id).rglob("lot.csv")).read_text()
     check("attributs : colonne attributes du CSV", "attributes" in sheet.splitlines()[0] and "301,311,312" in sheet, sheet)
     gsent = pb.send(game_id, seed_after=False, runner=run_local, qbit=qbit, docker=lambda *a, **k: None)
     check("attributs : envoyés au site", gsent["published"] == 1 and all(v in SITE["uploads"][-1] for v in (b"301", b"311", b"312")))
