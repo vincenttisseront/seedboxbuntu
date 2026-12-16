@@ -137,7 +137,17 @@ lot = pb.load_lot(zl["id"])
 check("zips : une archive par élément, nommée comme lui", [Path(z["target"]).name for z in lot["zips"]] == ["Game Boy Advance.zip", "Super Nintendo -- Famicom.zip",
                                                                                                     "DS.zip", "Docu.Ocean.2023.720p.zip"], lot["zips"])
 check("zips : un contenu par archive", [i["content"] for i in pb._items_for(lot)] == [z["target"] for z in lot["zips"]])
-pb.build_zip(lot, chunk=16 * 1024)
+pb.build_zip(lot, chunk=16 * 1024, announce="https://tracker.exemple/announce/CLE")
+prebuilt = pb.load_lot(zl["id"])["prebuilt"]
+gba = storage / "publications/Game Boy Advance.zip"
+raw = bytes.fromhex(prebuilt["/data/publications/Game Boy Advance.zip"])
+data = gba.read_bytes()
+piece = pb.piece_length(len(data))
+expected = b"".join(__import__("hashlib").sha1(data[i:i + piece]).digest() for i in range(0, len(data), piece))
+check("archive : torrent calculé pendant l'écriture, pièces identiques à une relecture", b"6:pieces%d:" % len(expected) + expected in raw
+      and b"6:lengthi%de" % len(data) in raw and b"7:privatei1e" in raw and b"CLE" in raw and len(prebuilt) == 4)
+if subprocess.run(["sh", "-c", "command -v unzip"], capture_output=True).returncode == 0:
+    check("archive : lisible par unzip (écriture d'un trait, descripteurs de données)", subprocess.run(["unzip", "-tq", str(gba)], capture_output=True).returncode == 0)
 with zipfile.ZipFile(storage / "publications/Game Boy Advance.zip") as z:
     check("zips : archive du dossier avec son contenu, sans compression", sorted(z.namelist()) == ["Game Boy Advance/Metroid.gba", "Game Boy Advance/Pack.nfo",
                                                                                                   "Game Boy Advance/Zelda.gba"]
@@ -328,8 +338,8 @@ class FakeQbit:
     def info(self, hashes):
         return {h: {"hash": h, "state": "stalledUP", "progress": 1} for h in hashes if any(a[3] == h for a in self.added)}
 
-    def add(self, raw, save_path, category):
-        self.added.append((raw, save_path, category, ctl.aggregator().torrent_infohash(raw)))
+    def add(self, raw, save_path, category, skip_check=False):
+        self.added.append((raw, save_path, category, ctl.aggregator().torrent_infohash(raw), skip_check))
 
     def reannounce(self, hashes):
         self.reannounced += hashes
@@ -418,6 +428,11 @@ else:
                                                                                  "/data/media/movies/Bonus"], paths)
     check("mise en seed : catégorie de la publication, réannonce", all(a[2] == "publication" for a in qbit.added) and len(qbit.reannounced) == 3)
     check("mise en seed : même empreinte que le torrent publié", {a[3] for a in qbit.added} == {i["info_hash"] for i in sent["items"]})
+    check("mise en seed : fichiers inchangés depuis le hachage, pas de revérification complète", all(a[4] for a in qbit.added)
+          and all(i["seed"] == "ajouté" for i in sent["items"]), [i["seed"] for i in sent["items"]])
+    events = json.loads((ctl.STATE / "events.json").read_text())
+    check("notifications : fin de préparation et de publication signalées", any(e["title"].startswith("Publication préparée") for e in events)
+          and any(e["title"].startswith("Publication terminée") and e["view"] == "publication" for e in events), [e["title"] for e in events][-4:])
     view = pb.lot_view(lot_id, qbit=qbit)
     check("suivi : état qBittorrent de chaque ligne", all(i["qbit"] and i["qbit"]["state"] == "en seed" for i in view["items"]))
     check("corrections : refusées une fois la ligne envoyée", "déjà envoyé" in (fails(pb.edit, lot_id, [{"key": "i1", "title": "Autre"}]) or ""))
@@ -438,7 +453,23 @@ else:
     pb.forget(zip_id)
     check("oubli d'un lot publié : l'archive partagée reste", (storage / "publications/Pack Bonus.zip").exists())
     zips_id = pb.create([src("media/Emulation/Game Boy Advance"), src("media/Emulation/DS")], "zips")["id"]
-    zprep = pb.prepare(zips_id, runner=run_local)
+    calls = []
+    zprep = pb.prepare(zips_id, runner=lambda command: calls.append(command) or run_local(command))
+    check("zips : aucun .torrent recréé par veldra-upload (archive relue zéro fois)", not any("--creer" in c for c in calls))
+    sys.path.insert(0, str(veldra_src))
+    import veldra_create  # noqa: E402
+    made = veldra_create.create_torrent(storage / "publications/DS.zip", root / "veldra-ref", "https://tracker.exemple/announce/CLE-PERSONNELLE")
+    reference = ctl.aggregator().torrent_infohash(made.path.read_bytes())
+    check("zips : même torrent que celui de veldra-upload (même empreinte)", {i["torrent"]: i["info_hash"] for i in zprep["items"]}["DS.zip.torrent"] == reference)
+    item = zprep["items"][1]
+    os.utime(storage / "media/Emulation/DS/Mario Kart.nds")
+    os.utime(storage / "publications/DS.zip", (1, 1))
+    lot = pb.load_lot(zips_id)
+    lot["items"][1]["status"] = "pending"
+    pb.store_lot(lot)
+    pb.seed(zips_id, ["i2"], qbit=qbit)
+    check("mise en seed : fichier modifié depuis le hachage, qBittorrent revérifie", qbit.added[-1][4] is False
+          and pb.load_lot(zips_id)["items"][1]["seed"] == "ajouté (vérification des fichiers)")
     check("zips : un torrent par archive, simulés", [i["torrent"] for i in zprep["items"]] == ["Game Boy Advance.zip.torrent", "DS.zip.torrent"]
           and all(i["data_dir"] == "/data/publications" for i in zprep["items"]), [(i["torrent"], i["status"]) for i in zprep["items"]])
     pb.forget(zips_id)

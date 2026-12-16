@@ -31,6 +31,7 @@ La réponse remplit la description, à relire : elle s'affiche en texte brut et 
 """
 import csv
 import fcntl
+import hashlib
 import http.client
 import json
 import os
@@ -521,7 +522,10 @@ def zip_target(inner, is_file):
 
 
 def _set_progress(lot, step, done=0, total=0, text=""):
-    lot["progress"] = {"step": step, "done": done, "total": total, "text": text, "at": int(time.time())}
+    """Avancement d'une étape ; `started` permet à l'assistant d'afficher le débit et le temps restant."""
+    previous = lot.get("progress") or {}
+    started = previous.get("started") if previous.get("step") == step else time.time()
+    lot["progress"] = {"step": step, "done": done, "total": total, "text": text, "at": time.time(), "started": started}
     store_lot(lot)
 
 
@@ -594,7 +598,99 @@ def build_links(lot):
     say(f"{len(entries)} lien(s) physique(s) dans {item['content']}")
 
 
-def build_zip(lot, chunk=8 << 20):
+# ---------------------------------------------------------------------------------------------------------------
+#  .torrent calculé pendant l'écriture de l'archive : un seul passage sur les données
+# ---------------------------------------------------------------------------------------------------------------
+MIN_PIECE, MAX_PIECE, TARGET_PIECES = 256 * 1024, 16 * 1024 * 1024, 1500     # mêmes règles que veldra-upload (veldra_create.py)
+
+
+def piece_length(total):
+    piece = MIN_PIECE
+    while piece < MAX_PIECE and total / piece > TARGET_PIECES:
+        piece *= 2
+    return piece
+
+
+def bencode(value):
+    if isinstance(value, bool):
+        raise TypeError("booléen non encodable")
+    if isinstance(value, int):
+        return b"i%de" % value
+    if isinstance(value, str):
+        value = value.encode("utf-8")
+    if isinstance(value, bytes):
+        return b"%d:%s" % (len(value), value)
+    if isinstance(value, list):
+        return b"l" + b"".join(bencode(item) for item in value) + b"e"
+    if isinstance(value, dict):
+        items = sorted((k.encode("utf-8") if isinstance(k, str) else k, v) for k, v in value.items())
+        return b"d" + b"".join(bencode(k) + bencode(v) for k, v in items) + b"e"
+    raise TypeError(type(value))
+
+
+class _HashingSink:
+    """Fichier en écriture seule et sans retour en arrière : zipfile écrit alors l'archive d'un trait (descripteurs de données),
+    et chaque octet écrit passe aussi dans le calcul des pièces du torrent."""
+
+    def __init__(self, handle, piece):
+        self.handle, self.piece = handle, piece
+        self.buffer, self.hashes, self.size = bytearray(), bytearray(), 0
+
+    def write(self, data):
+        self.handle.write(data)
+        self.size += len(data)
+        self.buffer += data
+        while len(self.buffer) >= self.piece:
+            self.hashes += hashlib.sha1(self.buffer[:self.piece]).digest()
+            del self.buffer[:self.piece]
+        return len(data)
+
+    def flush(self):
+        self.handle.flush()
+
+    def tell(self):
+        return self.size
+
+    def seekable(self):
+        return False
+
+    def seek(self, *args):
+        raise OSError("flux sans retour en arrière")
+
+    def finish(self):
+        if self.buffer:
+            self.hashes += hashlib.sha1(self.buffer).digest()
+            self.buffer.clear()
+        return bytes(self.hashes)
+
+
+def zip_size(entries):
+    """Taille approchée de l'archive (contenu plus en-têtes ZIP64), pour choisir la taille des pièces avant de l'écrire. La taille
+    exacte, celle du torrent, est celle réellement écrite."""
+    return sum(p.stat().st_size + 160 + 3 * len(arcname.encode()) for p, arcname in entries) + 200
+
+
+def signature(inner):
+    """Empreinte légère d'un contenu (tailles et dates de modification de ses fichiers), pour savoir s'il a changé depuis le hachage."""
+    host = to_host(inner)
+    files = [host] if host.is_file() else _walk_files(host)
+    digest = hashlib.sha256()
+    for path in files:
+        info = path.stat()
+        digest.update(f"{path.relative_to(host.parent).as_posix()}\0{info.st_size}\0{info.st_mtime_ns}\n".encode())
+    return digest.hexdigest()
+
+
+def account_announce(getter=None):
+    """Adresse d'annonce du compte, lue au moment de créer les .torrent ; gardée en mémoire seulement (elle porte la clé personnelle)."""
+    status, data = (getter or site_get)("/api/v1/moi", token())
+    urls = [u for u in (data.get("announce_urls") or []) if isinstance(u, str) and u.startswith(("https://", "http://"))] if status == 200 else []
+    if not urls:
+        raise ctl.SeedboxError("le site n'a pas donné l'adresse d'annonce du compte : vérifiez le jeton")
+    return urls[0]
+
+
+def build_zip(lot, chunk=8 << 20, announce=None):
     """Archive ZIP sans compression (ZIP64 au-delà de 4 Go), écrite sur le volume des fichiers puis renommée. Regroupement « zips » :
     une archive par élément, l'espace de toutes étant vérifié avant la première."""
     if lot["grouping"] == "zips":
@@ -615,32 +711,48 @@ def build_zip(lot, chunk=8 << 20):
                                    f"{ctl.shares().format_size(free)} libres")
     grand = sum(need.values())
     done = 0
+    lot.setdefault("prebuilt", {})
     for index, (target, entries) in enumerate(planned, 1):
         if len(planned) > 1:
             say(f"archive {index}/{len(planned)} : {Path(target).name}")
-        done += _write_zip(lot, target, entries, chunk, done, grand)
+        written, torrent = _write_zip(lot, target, entries, chunk, done, grand, announce)
+        done += written
+        if torrent:
+            lot["prebuilt"][target] = torrent
+            store_lot(lot)
 
 
-def _write_zip(lot, inner_target, entries, chunk, offset, grand):
+def _write_zip(lot, inner_target, entries, chunk, offset, grand, announce=None):
+    """Écrit l'archive d'un trait ; avec une adresse d'annonce, calcule en même temps son .torrent (même format que veldra-upload),
+    ce qui évite de relire toute l'archive sur le partage pour la création du torrent."""
     target = to_host(inner_target)
     total = sum(p.stat().st_size for p, _ in entries)
+    expected = zip_size(entries)
+    piece = piece_length(expected)
     partial = target.with_name(target.name + ".part")
     lot["generated"].append(inner_target)
     _set_progress(lot, "zip", offset, grand, target.name)
-    written, last = 0, 0
+    written, last, last_time, said = 0, 0, time.time(), -1
     try:
-        with zipfile.ZipFile(partial, "w", compression=zipfile.ZIP_STORED, allowZip64=True, strict_timestamps=False) as archive:
-            for path, arcname in entries:
-                info = zipfile.ZipInfo.from_file(path, arcname, strict_timestamps=False)
-                info.compress_type = zipfile.ZIP_STORED
-                with open(path, "rb") as source, archive.open(info, "w", force_zip64=True) as sink:
-                    for block in iter(lambda: source.read(chunk), b""):
-                        sink.write(block)
-                        written += len(block)
-                        if written - last >= 1 << 30:
-                            last = written
-                            _set_progress(lot, "zip", offset + written, grand, target.name)
-                            say(f"archive : {round(100 * (offset + written) / max(grand, 1))} %")
+        with open(partial, "wb") as handle:
+            sink = _HashingSink(handle, piece)
+            with zipfile.ZipFile(sink, "w", compression=zipfile.ZIP_STORED, allowZip64=True, strict_timestamps=False) as archive:
+                for path, arcname in entries:
+                    info = zipfile.ZipInfo.from_file(path, arcname, strict_timestamps=False)
+                    info.compress_type = zipfile.ZIP_STORED
+                    with open(path, "rb") as source, archive.open(info, "w", force_zip64=True) as out:
+                        for block in iter(lambda: source.read(chunk), b""):
+                            out.write(block)
+                            written += len(block)
+                            if written - last >= 256 << 20 or time.time() - last_time >= 5:
+                                last, last_time = written, time.time()
+                                _set_progress(lot, "zip", offset + written, grand, target.name)
+                                tenth = 10 * (offset + written) // max(grand, 1)
+                                if tenth != said:
+                                    said = tenth
+                                    rate = (offset + written) / max(time.time() - lot["progress"]["started"], 1) / (1 << 20)
+                                    say(f"archive : {10 * tenth} %, {rate:.0f} Mo/s")
+            pieces = sink.finish()
         os.replace(partial, target)
     except BaseException:
         try:
@@ -650,7 +762,11 @@ def _write_zip(lot, inner_target, entries, chunk, offset, grand):
         raise
     _chown(target)
     say(f"archive {target.name} : {len(entries)} fichier(s), {ctl.shares().format_size(total)}")
-    return total
+    if not announce:
+        return total, None
+    info = {"name": target.name, "piece length": piece, "pieces": pieces, "length": sink.size, "private": 1}
+    raw = bencode({"info": info, "announce": announce, "created by": "SeedBoxBuntu (format Veldra Upload)", "creation date": int(time.time())})
+    return total, raw.hex()
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -985,22 +1101,32 @@ def create_torrents(lot, runner=None):
         folder = work_dir(lot["id"]) / group
         folder.mkdir(exist_ok=True)
         _chown(folder)
-        before = _torrents(folder)
-        _set_progress(lot, "create", index - 1, len(contents), Path(content["content"]).name)
-        say(f"création du .torrent {index}/{len(contents)} : {Path(content['content']).name}")
-        code, output = veldra(lot, ["--creer", content["content"], "--dir", f"/lot/{group}"], runner)
-        created = sorted(_torrents(folder) - before)
-        if code != 0 or len(created) != 1:
-            raise ctl.SeedboxError(f"création du .torrent de « {Path(content['content']).name} » impossible : " + _fail_text(code, output))
-        if "aucune adresse d'annonce" in output:
-            raise ctl.SeedboxError("le site n'a pas donné l'adresse d'annonce du compte : vérifiez le jeton")
+        prebuilt = (lot.get("prebuilt") or {}).get(content["content"])
+        if prebuilt:                          # archive : torrent déjà calculé pendant son écriture, rien à relire
+            name = Path(content["content"]).name + ".torrent"
+            (folder / name).write_bytes(bytes.fromhex(prebuilt))
+            _chown(folder / name)
+            created = [name]
+            say(f".torrent {index}/{len(contents)} : {name} (calculé pendant l'écriture de l'archive)")
+        else:
+            before = _torrents(folder)
+            _set_progress(lot, "create", index - 1, len(contents), Path(content["content"]).name)
+            say(f"création du .torrent {index}/{len(contents)} : {Path(content['content']).name}")
+            code, output = veldra(lot, ["--creer", content["content"], "--dir", f"/lot/{group}"], runner)
+            created = sorted(_torrents(folder) - before)
+            if code != 0 or len(created) != 1:
+                raise ctl.SeedboxError(f"création du .torrent de « {Path(content['content']).name} » impossible : " + _fail_text(code, output))
+            if "aucune adresse d'annonce" in output:
+                raise ctl.SeedboxError("le site n'a pas donné l'adresse d'annonce du compte : vérifiez le jeton")
         raw = (folder / created[0]).read_bytes()
         items.append({"key": f"i{index}", "content": content["content"], "data_dir": data_dir, "group": group, "torrent": created[0],
                       "info_hash": ctl.aggregator().torrent_infohash(raw), "size": _size(to_host(content["content"])),
                       "title": default_title(content["content"], content["is_file"]), "category": settings()["default_category"],
-                      "description": "", "status": "", "message": "", "site_id": "", "seed": ""})
+                      "description": "", "status": "", "message": "", "site_id": "", "seed": "", "signature": signature(content["content"])})
         lot["items"] = items
         store_lot(lot)
+    lot.pop("prebuilt", None)
+    store_lot(lot)
     return items
 
 
@@ -1079,10 +1205,32 @@ def _operation(lot_id, state, work):
         except (ctl.SeedboxError, OSError, ValueError, subprocess.SubprocessError) as error:
             lot.update({"state": "error", "error": str(error)[:500]})
             store_lot(lot)
+            _notify(lot, state, str(error))
             raise ctl.SeedboxError(str(error)) from error
         lot.update({"state": final, "progress": {}})
         store_lot(lot)
+        _notify(lot, state)
         return view(lot)
+
+
+NOTIFY = {"preparing": ("Publication préparée", "Préparation de la publication en échec"),
+          "analysing": ("Simulation terminée", "Simulation de la publication en échec"),
+          "sending": ("Publication terminée", "Publication en échec")}
+
+
+def _notify(lot, state, error=""):
+    """Fin d'une étape longue, dans les notifications de la console : utile quand l'assistant a été fermé."""
+    if state not in NOTIFY:
+        return
+    first = Path(lot["sources"][0]["path"]).name if lot["sources"] else lot["id"]
+    label = lot["name"] or first + (f" et {len(lot['sources']) - 1} autre(s)" if len(lot["sources"]) > 1 else "")
+    if error:
+        ctl.notifications().record("publication", f"{NOTIFY[state][1]} : {label}"[:160], error[:300], "warning", "publication")
+        return
+    ready = sum(1 for i in lot["items"] if i["status"] == "dry-run")
+    detail = (f"{lot.get('published', 0)} torrent(s) publié(s)" if state == "sending"
+              else f"{ready} torrent(s) prêt(s) sur {len(lot['items'])} : vérifiez-les dans l'assistant")
+    ctl.notifications().record("publication", f"{NOTIFY[state][0]} : {label}"[:160], detail, "ok", "publication")
 
 
 def _need_account():
@@ -1106,7 +1254,7 @@ def prepare(lot_id, runner=None, docker=None):
             build_links(lot)
         elif lot["grouping"] in ("zip", "zips"):
             _set_progress(lot, "zip", 0, 0, "archive ZIP")
-            build_zip(lot)
+            build_zip(lot, announce=account_announce())
         create_torrents(lot, runner)
         run_groups(lot, False, runner)
         return "ready"
@@ -1306,12 +1454,12 @@ class Qbit:
         reply = self.call("GET", self.base + "/torrents/info?hashes=" + "|".join(hashes), self.auth, None, 30)
         return {t["hash"].lower(): t for t in json.loads(reply.body or b"[]")} if reply.status == 200 else {}
 
-    def add(self, raw, save_path, category):
+    def add(self, raw, save_path, category, skip_check=False):
         if category:
             self.call("POST", self.base + "/torrents/createCategory", {**self.auth, "Content-Type": "application/x-www-form-urlencoded"},
                       urllib.parse.urlencode({"category": category, "savePath": ""}).encode(), 20)
         body, kind = self.multipart({"savepath": save_path, "category": category, "autoTMM": "false", "paused": "false", "stopped": "false",
-                                     "contentLayout": "Original", "skip_checking": "false"}, {"torrents": ("publication.torrent", raw)})
+                                     "contentLayout": "Original", "skip_checking": "true" if skip_check else "false"}, {"torrents": ("publication.torrent", raw)})
         reply = self.call("POST", self.base + "/torrents/add", {**self.auth, "Content-Type": kind}, body, 60)
         if reply.status != 200 or b"Fails" in reply.body:
             raise ctl.SeedboxError(f"qBittorrent a refusé le torrent (HTTP {reply.status})")
@@ -1319,6 +1467,13 @@ class Qbit:
     def reannounce(self, hashes):
         self.call("POST", self.base + "/torrents/reannounce", {**self.auth, "Content-Type": "application/x-www-form-urlencoded"},
                   urllib.parse.urlencode({"hashes": "|".join(hashes)}).encode(), 20)
+
+
+def _same_signature(item):
+    try:
+        return signature(item["content"]) == item["signature"]
+    except (OSError, ctl.SeedboxError):
+        return False
 
 
 def _seed(lot, keys=None, qbit=None):
@@ -1334,8 +1489,10 @@ def _seed(lot, keys=None, qbit=None):
             if item["info_hash"] in present:
                 item["seed"] = "déjà présent"
             else:
-                client.add((work_dir(lot["id"]) / item["group"] / item["torrent"]).read_bytes(), item["data_dir"], category)
-                item["seed"] = "ajouté"
+                # Les fichiers viennent d'être hachés pour créer le torrent : s'ils n'ont pas changé depuis, qBittorrent n'a pas à tout relire
+                unchanged = bool(item.get("signature")) and _same_signature(item)
+                client.add((work_dir(lot["id"]) / item["group"] / item["torrent"]).read_bytes(), item["data_dir"], category, unchanged)
+                item["seed"] = "ajouté" if unchanged else "ajouté (vérification des fichiers)"
         except (ctl.SeedboxError, OSError, http.client.HTTPException) as error:
             item["seed"] = f"échec : {str(error)[:160]}"
         store_lot(lot)
@@ -1407,7 +1564,7 @@ def lots(limit=30):
             found.append({"id": lot["id"], "created": lot["created"], "state": lot["state"], "state_label": STATUS.get(lot["state"], lot["state"]),
                           "grouping": lot["grouping"], "name": lot["name"], "sources": len(lot["sources"]), "items": len(lot["items"]),
                           "published": lot.get("published", 0), "first": Path(lot["sources"][0]["path"]).name if lot["sources"] else "",
-                          "error": lot.get("error", "")})
+                          "error": lot.get("error", ""), "progress": lot.get("progress") or {}})
     return found
 
 

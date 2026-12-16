@@ -107,7 +107,9 @@ function renderPubLots(lots) {
     el('td', { class: 'path' }, el('span', { class: 'no-i18n' }, lot.name || lot.first), lot.sources > 1 ? el('div', { class: 'muted small' }, `${lot.sources} éléments choisis`) : null),
     el('td', {}, PUB_GROUPING[lot.grouping] || lot.grouping),
     el('td', {}, lot.items ? `${lot.published} / ${lot.items}` : '-'),
-    el('td', {}, pill(lot.state_label, PUB_LOT_KIND[lot.state] || 'unknown'), lot.error ? el('div', { class: 'muted small' }, lot.error) : null),
+    el('td', {}, pill(lot.state_label, PUB_LOT_KIND[lot.state] || 'unknown'), lot.error ? el('div', { class: 'muted small' }, lot.error) : null,
+      ['preparing', 'analysing', 'sending'].includes(lot.state) && lot.progress && lot.progress.step ? el('div', { class: 'muted small' }, PUB_PHASE[lot.progress.step] || '',
+        lot.progress.total && lot.progress.step === 'zip' ? ` ${fmtPercent(100 * lot.progress.done / lot.progress.total)}` : '') : null),
     el('td', { class: 'nowrap' },
       el('button', { class: 'btn sm', type: 'button', onclick: () => openPubWizard(lot.id).catch(showError) }, 'Reprendre'), ' ',
       el('button', { class: 'btn sm danger', type: 'button', 'aria-label': 'Supprimer le lot', onclick: (event) => forgetPubLot(event, lot) }, 'Supprimer'))))
@@ -473,13 +475,16 @@ function pubPrepareStep() {
         now ? el('span', { class: 'spinner', 'aria-hidden': 'true' }) : icon(done ? 'check-circle' : failed && index === Math.max(at, 0) ? 'x-circle' : 'clock'),
         el('span', {}, PUB_PHASE[phase]),
         now && progress.total ? el('span', { class: 'muted small' }, ` ${phase === 'zip' ? fmtPercent(100 * progress.done / progress.total) : `${progress.done + 1} / ${progress.total}`}`) : null,
+        now && phase === 'zip' ? pubRate(progress) : null,
         now && progress.text && ['create', 'zip'].includes(phase) ? el('span', { class: 'muted small path no-i18n' }, ` · ${progress.text}`) : null);
     })),
     failed ? el('div', { class: 'notice err' }, el('div', {}, el('strong', {}, 'La préparation a échoué'), el('div', {}, lot.error),
       el('div', { class: 'row pub-gap' }, el('button', { class: 'btn sm', type: 'button', onclick: pubRetry }, 'Réessayer'),
         lot.items.length ? null : el('button', { class: 'btn sm', type: 'button', onclick: pubRegroup }, 'Changer le regroupement'),
         el('button', { class: 'btn sm', type: 'button', onclick: () => drawer.open() }, 'Afficher le journal')))) : null,
-    running ? el('p', { class: 'muted small', role: 'status' }, 'Vous pouvez fermer cette fenêtre : la préparation continue sur le serveur, et le lot se reprend depuis la page Publication.') : null,
+    running ? el('div', { class: 'pub-ai' }, el('button', { class: 'btn', type: 'button', 'data-icon': 'clock', onclick: pubBackground }, 'Continuer en arrière-plan'),
+      el('span', { class: 'muted small', role: 'status' }, 'La préparation continue sur le serveur : une notification vous prévient à la fin, et le lot se reprend depuis la page Publication.')) : null,
+    running && progress.step === 'zip' ? el('p', { class: 'muted small' }, 'L’archive est lue puis écrite sur le même partage : le débit dépend du réseau et des disques du NAS. Son .torrent est calculé pendant l’écriture, sans relecture.') : null,
     !running && !failed ? el('p', { class: 'notice ok' }, 'Préparation terminée : vérifiez le résultat de la simulation.') : null,
   ];
 }
@@ -496,6 +501,20 @@ async function pubRegroup() {
     await pubBrowse(lot.sources[0].root, lot.sources[0].path.split('/').slice(0, -1).join('/'));
     renderPubWizard();
   } catch (error) { pubError(error.message || String(error)); }
+}
+
+/** Débit et temps restant d'une étape qui avance en octets (archive). */
+function pubRate(progress) {
+  const elapsed = (progress.at || 0) - (progress.started || 0);
+  if (!progress.done || elapsed < 3) return null;
+  const rate = progress.done / elapsed;
+  const left = Math.max(0, (progress.total - progress.done) / rate);
+  return el('span', { class: 'muted small' }, ` · ${fmtSize(rate)}/s · reste ${fmtDuration(left)}`);
+}
+
+function pubBackground() {
+  closePubWizard();
+  toast('info', 'La préparation continue en arrière-plan : une notification vous prévient à la fin.');
 }
 
 async function pubRetry() {
