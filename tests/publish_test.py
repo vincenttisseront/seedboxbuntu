@@ -123,6 +123,42 @@ check("archive : aucun fichier .part laissé", not list((storage / "publications
 pb.forget(archive["id"])
 check("oubli : archive d'un lot jamais publié retirée", not zpath.exists())
 
+# une archive par élément : chaque dossier ou fichier choisi devient son archive, nommée comme lui
+games = storage / "media/Emulation"
+for name, files in {"Game Boy Advance": ["Zelda.gba", "Metroid.gba"], "Super Nintendo -- Famicom": ["Mario.sfc"], "DS": ["Mario Kart.nds"]}.items():
+    (games / name).mkdir(parents=True)
+    for file in files:
+        (games / name / file).write_bytes(os.urandom(50_000))
+(games / "Game Boy Advance" / "Pack.nfo").write_text("Pack GBA - 2 jeux - Europe")
+check("zips : choisi sur plusieurs volumes, refus seulement pour un partage absent", fails(pb.create, [src("media/Emulation/DS"), {"root": "nas", "path": "x"}], "zips") is not None)
+zl = pb.create([src("media/Emulation/Game Boy Advance"), src("media/Emulation/Super Nintendo -- Famicom"), src("media/Emulation/DS"),
+                src("downloads/complete/Docu.Ocean.2023.720p.mkv")], "zips")
+lot = pb.load_lot(zl["id"])
+check("zips : une archive par élément, nommée comme lui", [Path(z["target"]).name for z in lot["zips"]] == ["Game Boy Advance.zip", "Super Nintendo -- Famicom.zip",
+                                                                                                    "DS.zip", "Docu.Ocean.2023.720p.zip"], lot["zips"])
+check("zips : un contenu par archive", [i["content"] for i in pb._items_for(lot)] == [z["target"] for z in lot["zips"]])
+pb.build_zip(lot, chunk=16 * 1024)
+with zipfile.ZipFile(storage / "publications/Game Boy Advance.zip") as z:
+    check("zips : archive du dossier avec son contenu, sans compression", sorted(z.namelist()) == ["Game Boy Advance/Metroid.gba", "Game Boy Advance/Pack.nfo",
+                                                                                                  "Game Boy Advance/Zelda.gba"]
+          and all(i.compress_type == zipfile.ZIP_STORED for i in z.infolist()) and z.testzip() is None, z.namelist())
+with zipfile.ZipFile(storage / "publications/Docu.Ocean.2023.720p.zip") as z:
+    check("zips : archive d'un fichier seul", z.namelist() == ["Docu.Ocean.2023.720p.mkv"])
+check("zips : chaque archive notée pour l'oubli du lot", len(pb.load_lot(zl["id"])["generated"]) == 4)
+item = {"content": "/data/publications/Game Boy Advance.zip", "title": "Game Boy Advance", "category": "", "size": 100_000}
+prompt = pb.ai_prompt(item)
+check("zips : l'IA décrit le contenu de l'archive et son NFO", "Game Boy Advance/Zelda.gba" in prompt and "Pack GBA - 2 jeux" in prompt and "Fichiers (3)" in prompt, prompt)
+check("zips : titre proposé sans .zip", pb.default_title("/data/publications/Game Boy Advance.zip", True) == "Game Boy Advance")
+check("zips : archive déjà présente refusée", "existe déjà" in (fails(pb.create, [src("media/Emulation/DS")], "zips") or ""))
+pb.forget(zl["id"])
+check("zips : oubli du lot jamais publié, archives retirées, originaux gardés", not list((storage / "publications").glob("*.zip"))
+      and (games / "DS" / "Mario Kart.nds").exists())
+(storage / "media/Autre").mkdir()
+(storage / "media/Autre/DS").mkdir()
+(storage / "media/Autre/DS/x.nds").write_bytes(b"x" * 10)
+check("zips : deux éléments au même nom d'archive refusés", "même archive" in (fails(pb.create, [src("media/Emulation/DS"), src("media/Autre/DS")], "zips") or ""))
+check("zips : caractères spéciaux remplacés dans le nom", Path(pb.zip_target("/data/media/a/Jeu: édition #1?", False)).name == "Jeu_ édition _1.zip")
+
 mixed = fails(pb.create, [src("media/movies/Bonus/Interview.mkv"), {"root": "nas", "path": "x"}], "zip", "Mix")
 check("regroupement : partage non monté refusé", mixed is not None)
 
@@ -401,6 +437,11 @@ else:
     check("publication sans mise en seed : rien ajouté à qBittorrent", zsent["published"] == 1 and len(qbit.added) == 3)
     pb.forget(zip_id)
     check("oubli d'un lot publié : l'archive partagée reste", (storage / "publications/Pack Bonus.zip").exists())
+    zips_id = pb.create([src("media/Emulation/Game Boy Advance"), src("media/Emulation/DS")], "zips")["id"]
+    zprep = pb.prepare(zips_id, runner=run_local)
+    check("zips : un torrent par archive, simulés", [i["torrent"] for i in zprep["items"]] == ["Game Boy Advance.zip.torrent", "DS.zip.torrent"]
+          and all(i["data_dir"] == "/data/publications" for i in zprep["items"]), [(i["torrent"], i["status"]) for i in zprep["items"]])
+    pb.forget(zips_id)
 
     # compte qui ne peut pas publier
     pb.ACCOUNT_FILE.unlink()

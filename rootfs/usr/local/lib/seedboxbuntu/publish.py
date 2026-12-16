@@ -67,7 +67,7 @@ DEFAULTS = {"base_url": "https://veldra.cc", "tmdb_mode": "site", "seed_check": 
             "auto_seed": True, "default_category": "", "tool_auto": False}
 TMDB_MODES = ("off", "site")              # « own » demanderait une clé TMDB personnelle, non gérée ici
 SEED_CHECKS = ("rapide", "complet", "fichiers")
-GROUPINGS = ("each", "links", "zip")
+GROUPINGS = ("each", "links", "zip", "zips")        # zips : une archive par élément choisi, donc un torrent par archive
 FOLDER = "publications"
 LOT_ID = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{4}$")
 NAME = re.compile(r"^[^\W_][\w .()\[\]+,&'-]{0,119}$")     # nom d'archive ou de dossier : lettres accentuées acceptées
@@ -446,7 +446,7 @@ def default_title(inner, is_file):
 def create(sources, grouping="each", name="", user=""):
     """Nouveau lot à l'état de brouillon ; la préparation (liens, archive, .torrent, simulation) se lance ensuite."""
     if grouping not in GROUPINGS:
-        raise ctl.SeedboxError("regroupement : each, links ou zip")
+        raise ctl.SeedboxError("regroupement : each, links, zip ou zips")
     if not isinstance(sources, list) or not sources:
         raise ctl.SeedboxError("choisissez au moins un fichier ou un dossier")
     if len(sources) > MAX_SOURCES:
@@ -470,7 +470,20 @@ def create(sources, grouping="each", name="", user=""):
                 raise ctl.SeedboxError(f"« {Path(one).name} » est déjà dans le dossier choisi « {Path(other).name} »")
     if grouping != "each" and len(picked) == 1 and not picked[0]["is_file"] and grouping == "links":
         grouping = "each"                     # un seul dossier : c'est déjà un torrent unique, sans lien à créer
-    if grouping != "each":
+    zips = []
+    if grouping == "zips":
+        names = {}
+        for source in picked:
+            target = zip_target(source["inner"], source["is_file"])
+            key = target.lower()
+            if key in names:
+                raise ctl.SeedboxError(f"deux éléments donneraient la même archive « {Path(target).name} » : renommez l'un d'eux ou faites deux lots")
+            names[key] = source["inner"]
+            if to_host(target).exists():
+                raise ctl.SeedboxError(f"« {Path(target).name} » existe déjà dans le dossier {FOLDER} : retirez cet élément ou renommez l'archive existante")
+            zips.append({"source": source["inner"], "target": target})
+        name = ""
+    elif grouping != "each":
         volumes = {volume_of(p["inner"]) for p in picked}
         if len(volumes) > 1:
             raise ctl.SeedboxError("pour un seul torrent, les éléments choisis doivent être sur le même volume (stockage local ou un même partage)")
@@ -492,8 +505,19 @@ def create(sources, grouping="each", name="", user=""):
     lot = {"id": lot_id, "created": int(time.time()), "user": str(user)[:60], "grouping": grouping, "name": name,
            "sources": [{k: p[k] for k in ("root", "path", "inner", "is_file")} for p in picked], "state": "draft",
            "progress": {}, "items": [], "generated": [], "error": "", "published": 0}
+    if zips:
+        lot["zips"] = zips
     store_lot(lot)
     return view(lot)
+
+
+def zip_target(inner, is_file):
+    """Archive d'un élément pour le regroupement « zips » : son nom (sans extension pour un fichier), dans publications/ de son volume."""
+    base = Path(inner).stem if is_file else Path(inner).name
+    base = re.sub(r"[^\w .()\[\]+,&'-]", "_", base).strip(" ._")[:120] or "archive"
+    if not re.match(r"[^\W_]", base):
+        base = "archive " + base
+    return f"{publications_dir(volume_of(inner))}/{base}.zip"
 
 
 def _set_progress(lot, step, done=0, total=0, text=""):
@@ -505,17 +529,19 @@ def _items_for(lot):
     """Contenus à publier, avec le dossier des données (le dossier parent, vu par qBittorrent)."""
     if lot["grouping"] == "each":
         return [{"content": s["inner"], "is_file": s["is_file"]} for s in lot["sources"]]
+    if lot["grouping"] == "zips":
+        return [{"content": z["target"], "is_file": True} for z in lot["zips"]]
     volume = volume_of(lot["sources"][0]["inner"])
     target = publications_dir(volume) + "/" + (lot["name"] + ".zip" if lot["grouping"] == "zip" else lot["name"])
     return [{"content": target, "is_file": lot["grouping"] == "zip"}]
 
 
-def _entries(lot):
-    """(chemin sur le serveur, nom dans le torrent) de chaque fichier de la sélection, pour l'archive ou les liens."""
+def _entries(lot, inners=None):
+    """(chemin sur le serveur, nom dans le torrent) de chaque fichier de la sélection (ou des éléments donnés), pour l'archive ou les liens."""
     entries, names = [], set()
-    for source in lot["sources"]:
-        host = to_host(source["inner"])
-        base = Path(source["inner"]).name
+    for inner in inners or [s["inner"] for s in lot["sources"]]:
+        host = to_host(inner)
+        base = Path(inner).name
         files = [host] if host.is_file() else _walk_files(host)
         for path in files:
             arcname = base if host.is_file() else f"{base}/{path.relative_to(host).as_posix()}"
@@ -569,20 +595,38 @@ def build_links(lot):
 
 
 def build_zip(lot, chunk=8 << 20):
-    """Archive ZIP sans compression (ZIP64 au-delà de 4 Go), écrite sur le volume des fichiers puis renommée."""
-    item = _items_for(lot)[0]
-    target = to_host(item["content"])
-    entries = _entries(lot)
+    """Archive ZIP sans compression (ZIP64 au-delà de 4 Go), écrite sur le volume des fichiers puis renommée. Regroupement « zips » :
+    une archive par élément, l'espace de toutes étant vérifié avant la première."""
+    if lot["grouping"] == "zips":
+        jobs = [(z["target"], [z["source"]]) for z in lot["zips"]]
+    else:
+        jobs = [(_items_for(lot)[0]["content"], None)]
+    planned = [(target, _entries(lot, inners)) for target, inners in jobs]
+    need = {}
+    for target, entries in planned:
+        folder = to_host(target).parent
+        folder.mkdir(parents=True, exist_ok=True)
+        _chown(folder)
+        need[folder] = need.get(folder, 0) + sum(p.stat().st_size for p, _ in entries)
+    for folder, total in need.items():
+        free = shutil.disk_usage(folder).free
+        if free < total * 1.01 + (64 << 20):
+            raise ctl.SeedboxError(f"espace insuffisant sur le volume : {ctl.shares().format_size(total)} à écrire, "
+                                   f"{ctl.shares().format_size(free)} libres")
+    grand = sum(need.values())
+    done = 0
+    for index, (target, entries) in enumerate(planned, 1):
+        if len(planned) > 1:
+            say(f"archive {index}/{len(planned)} : {Path(target).name}")
+        done += _write_zip(lot, target, entries, chunk, done, grand)
+
+
+def _write_zip(lot, inner_target, entries, chunk, offset, grand):
+    target = to_host(inner_target)
     total = sum(p.stat().st_size for p, _ in entries)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    _chown(target.parent)
-    free = shutil.disk_usage(target.parent).free
-    if free < total * 1.01 + (64 << 20):
-        raise ctl.SeedboxError(f"espace insuffisant sur le volume : {ctl.shares().format_size(total)} à écrire, "
-                               f"{ctl.shares().format_size(free)} libres")
     partial = target.with_name(target.name + ".part")
-    lot["generated"].append(item["content"])
-    store_lot(lot)
+    lot["generated"].append(inner_target)
+    _set_progress(lot, "zip", offset, grand, target.name)
     written, last = 0, 0
     try:
         with zipfile.ZipFile(partial, "w", compression=zipfile.ZIP_STORED, allowZip64=True, strict_timestamps=False) as archive:
@@ -595,8 +639,8 @@ def build_zip(lot, chunk=8 << 20):
                         written += len(block)
                         if written - last >= 1 << 30:
                             last = written
-                            _set_progress(lot, "zip", written, total, "archive ZIP")
-                            say(f"archive : {round(100 * written / max(total, 1))} %")
+                            _set_progress(lot, "zip", offset + written, grand, target.name)
+                            say(f"archive : {round(100 * (offset + written) / max(grand, 1))} %")
         os.replace(partial, target)
     except BaseException:
         try:
@@ -606,6 +650,7 @@ def build_zip(lot, chunk=8 << 20):
         raise
     _chown(target)
     say(f"archive {target.name} : {len(entries)} fichier(s), {ctl.shares().format_size(total)}")
+    return total
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -1059,7 +1104,7 @@ def prepare(lot_id, runner=None, docker=None):
         if lot["grouping"] == "links":
             _set_progress(lot, "links", 0, 0, "liens physiques")
             build_links(lot)
-        elif lot["grouping"] == "zip":
+        elif lot["grouping"] in ("zip", "zips"):
             _set_progress(lot, "zip", 0, 0, "archive ZIP")
             build_zip(lot)
         create_torrents(lot, runner)
@@ -1123,7 +1168,15 @@ AI_MIN, AI_MAX = 20, 20000
 
 def _ai_files(host):
     """(liste « nom relatif (taille) », nombre total, texte du NFO) d'un contenu ; aucun chemin du serveur."""
-    if host.is_file():
+    nfo_bytes = b""
+    if host.is_file() and host.suffix.lower() == ".zip" and zipfile.is_zipfile(host):
+        with zipfile.ZipFile(host) as archive:       # archive de la publication : on décrit ce qu'elle contient
+            members = [i for i in archive.infolist() if not i.is_dir()]
+            names = [(i.filename, i.file_size) for i in members]
+            nfo_member = next((i for i in members if i.filename.lower().endswith(".nfo") and i.file_size < 256 * 1024), None)
+            nfo_bytes = archive.read(nfo_member) if nfo_member else b""
+        nfos = []
+    elif host.is_file():
         nfo = host.with_suffix(".nfo")
         nfos = [nfo] if nfo.is_file() and not nfo.is_symlink() else []
         names = [(host.name, host.stat().st_size)]
@@ -1134,8 +1187,10 @@ def _ai_files(host):
     size = ctl.shares().format_size
     listing = [f"- {name} ({size(length)})" for name, length in names[:AI_FILES]]
     text = ""
-    if nfos:
-        raw = nfos[0].read_bytes()[:64 * 1024]
+    if not nfo_bytes and nfos:
+        nfo_bytes = nfos[0].read_bytes()
+    if nfo_bytes:
+        raw = nfo_bytes[:64 * 1024]
         try:
             decoded = raw.decode("utf-8")
         except UnicodeDecodeError:
