@@ -7,7 +7,7 @@
 const PUB = { data: null, lot: null, step: 'select', showAccount: false, selection: new Map(), where: { root: 'local', path: '' },
   listing: null, grouping: 'each', name: '', dirty: false, timer: null, seedAfter: true, busy: false };
 const PUB_STEPS = [['account', 'Compte'], ['select', 'Sélection'], ['group', 'Regroupement'], ['prepare', 'Préparation'], ['review', 'Vérification'], ['send', 'Publication']];
-const PUB_GROUPING = { each: 'Un torrent par élément', links: 'Un seul torrent, sans archive', zip: 'Une archive ZIP' };
+const PUB_GROUPING = { each: 'Un torrent par élément', links: 'Un seul torrent, sans archive', zip: 'Une archive ZIP', zips: 'Une archive ZIP par élément' };
 const PUB_RESULT = {
   'dry-run': ['prêt', 'ok'], skipped: ['à corriger', 'warn'], invalid: ['invalide', 'err'], failed: ['échec', 'err'], active: ['en ligne', 'ok'],
   pending: ['en attente de validation', 'info'], probable: ['probablement publié', 'info'], uncertain: ['à vérifier sur le site', 'warn'],
@@ -231,6 +231,7 @@ function pubButtons() {
   }[PUB.step];
   next.textContent = label;
   if (PUB.step === 'select') next.disabled = !PUB.selection.size;
+  if (PUB.step === 'group' && PUB.grouping === 'zips') next.disabled = PUB.busy || pubZipNames([...PUB.selection.values()]).some((a) => a.duplicate);
   if (PUB.step === 'prepare') next.disabled = !lot || !['ready', 'sent'].includes(lot.state);
   if (PUB.step === 'review') next.disabled = PUB.busy || PUB.describing || (!PUB.dirty && !lot.items.some((i) => i.status === 'dry-run'));
   if (PUB.step === 'send' && label === 'Publier') next.disabled = PUB.busy || !lot.items.some((i) => i.status === 'dry-run') || lot.state === 'sending';
@@ -389,13 +390,14 @@ const PUB_GROUP_HELP = {
   each: 'Chaque fichier ou dossier choisi devient un torrent. Les fichiers restent où ils sont : c’est ce que demandent la plupart des trackers.',
   links: 'Toute la sélection dans un seul torrent à plusieurs fichiers. Un dossier de liens physiques est créé dans publications/ sur le même volume : aucune copie, aucun espace consommé. Un partage SMB ne permet pas toujours les liens physiques ; la préparation le dira.',
   zip: 'Toute la sélection dans une archive .zip sans compression, écrite dans publications/ sur le même volume. L’archive est une copie : l’espace est consommé deux fois tant qu’elle est partagée, et beaucoup de trackers refusent les archives de vidéos. Vérifiez les règles de Veldra avant.',
+  zips: 'Chaque dossier ou fichier choisi devient sa propre archive .zip sans compression, nommée comme lui, et chaque archive un torrent. Les archives sont écrites dans publications/ sur le volume de chaque élément ; elles consomment aussi l’espace deux fois.',
 };
 
 function pubGroupStep() {
   const picked = [...PUB.selection.values()];
   const same = pubSameVolume();
   const choices = Object.keys(PUB_GROUPING).map((id) => {
-    const allowed = id === 'each' || (same && (picked.length > 1 || id === 'zip' || picked[0].kind === 'file'));
+    const allowed = id === 'each' || id === 'zips' || (same && (picked.length > 1 || id === 'zip' || picked[0].kind === 'file'));
     const radio = el('input', { type: 'radio', name: 'pub-grouping', value: id, ...(PUB.grouping === id ? { checked: '' } : {}), ...(allowed ? {} : { disabled: '' }) });
     radio.addEventListener('change', () => { PUB.grouping = id; if (!PUB.name) PUB.name = pubDefaultName(); renderPubWizard(); });
     return el('label', { class: `pub-choice${PUB.grouping === id ? ' active' : ''}${allowed ? '' : ' off'}` }, radio,
@@ -403,14 +405,32 @@ function pubGroupStep() {
   });
   const name = el('input', { name: 'pub-name', maxlength: '120', autocomplete: 'off', spellcheck: 'false', value: PUB.name || pubDefaultName() });
   name.addEventListener('input', () => { PUB.name = name.value; });
-  const count = PUB.grouping === 'each' ? picked.length : 1;
+  const count = ['each', 'zips'].includes(PUB.grouping) ? picked.length : 1;
+  const archives = PUB.grouping === 'zips' ? pubZipNames(picked) : [];
   return [
     el('fieldset', { class: 'pub-choices' }, el('legend', {}, 'Comment regrouper la sélection ?'), ...choices),
     !same ? el('p', { class: 'notice info' }, 'Votre sélection est sur plusieurs volumes : un seul torrent n’est possible que pour des éléments d’un même volume (stockage local ou un même partage).') : null,
-    PUB.grouping !== 'each' ? el('label', {}, PUB.grouping === 'zip' ? 'Nom de l’archive (sans .zip)' : 'Nom du dossier du torrent', name) : null,
+    ['links', 'zip'].includes(PUB.grouping) ? el('label', {}, PUB.grouping === 'zip' ? 'Nom de l’archive (sans .zip)' : 'Nom du dossier du torrent', name) : null,
+    archives.length ? el('div', {}, el('h3', { class: 'pub-sub' }, 'Archives créées'), el('ul', { class: 'pub-picked' }, ...archives.map((a) => el('li', {}, icon('file'),
+      el('span', { class: 'path no-i18n' }, a.name), el('span', { class: 'muted small nowrap' }, a.duplicate ? 'nom en double' : '')))),
+      archives.some((a) => a.duplicate) ? el('p', { class: 'notice warn' }, 'Deux éléments donneraient la même archive : retirez l’un d’eux de la sélection, ou faites deux lots.') : null) : null,
     el('p', { class: 'muted small' }, count > 1 ? `${count} torrents seront créés, puis simulés : rien ne part sur le site avant l’étape Publication.` : 'Un torrent sera créé, puis simulé : rien ne part sur le site avant l’étape Publication.'),
     el('p', { class: 'muted small' }, 'La création lit chaque fichier en entier : sur un partage réseau, comptez quelques minutes par dizaine de Go.'),
   ];
+}
+
+/** Noms des archives du regroupement « une par élément », comme le serveur les calcule (pour l'aperçu). */
+function pubZipNames(picked) {
+  const seen = new Map();
+  const names = picked.map((item) => {
+    let base = item.kind === 'file' ? item.name.replace(/\.[^.]{1,5}$/, '') : item.name;
+    base = base.replace(/[^\p{L}\p{N}_ .()[\]+,&'-]/gu, '_').replace(/^[ ._]+|[ ._]+$/g, '').slice(0, 120) || 'archive';
+    if (!/^[\p{L}\p{N}]/u.test(base)) base = `archive ${base}`;
+    const key = `${item.root}:${base.toLowerCase()}`;
+    seen.set(key, (seen.get(key) || 0) + 1);
+    return { key, name: `${base}.zip` };
+  });
+  return names.map((n) => ({ name: n.name, duplicate: seen.get(n.key) > 1 }));
 }
 
 function pubDefaultName() {
@@ -442,7 +462,7 @@ function pubPrepareStep() {
   const lot = PUB.lot;
   const progress = lot.progress || {};
   const running = lot.busy || ['draft', 'preparing', 'analysing'].includes(lot.state);
-  const phases = (lot.grouping === 'links' ? ['links'] : lot.grouping === 'zip' ? ['zip'] : []).concat(lot.items.length && lot.state === 'analysing' ? ['analyse'] : ['create', 'analyse']);
+  const phases = (lot.grouping === 'links' ? ['links'] : ['zip', 'zips'].includes(lot.grouping) ? ['zip'] : []).concat(lot.items.length && lot.state === 'analysing' ? ['analyse'] : ['create', 'analyse']);
   const at = phases.indexOf(progress.step);
   const failed = lot.state === 'error';
   return [
@@ -453,7 +473,7 @@ function pubPrepareStep() {
         now ? el('span', { class: 'spinner', 'aria-hidden': 'true' }) : icon(done ? 'check-circle' : failed && index === Math.max(at, 0) ? 'x-circle' : 'clock'),
         el('span', {}, PUB_PHASE[phase]),
         now && progress.total ? el('span', { class: 'muted small' }, ` ${phase === 'zip' ? fmtPercent(100 * progress.done / progress.total) : `${progress.done + 1} / ${progress.total}`}`) : null,
-        now && progress.text && phase === 'create' ? el('span', { class: 'muted small path no-i18n' }, ` · ${progress.text}`) : null);
+        now && progress.text && ['create', 'zip'].includes(phase) ? el('span', { class: 'muted small path no-i18n' }, ` · ${progress.text}`) : null);
     })),
     failed ? el('div', { class: 'notice err' }, el('div', {}, el('strong', {}, 'La préparation a échoué'), el('div', {}, lot.error),
       el('div', { class: 'row pub-gap' }, el('button', { class: 'btn sm', type: 'button', onclick: pubRetry }, 'Réessayer'),
