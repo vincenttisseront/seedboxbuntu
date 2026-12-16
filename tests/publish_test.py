@@ -163,6 +163,51 @@ check("zips : archive déjà présente refusée", "existe déjà" in (fails(pb.c
 pb.forget(zl["id"])
 check("zips : oubli du lot jamais publié, archives retirées, originaux gardés", not list((storage / "publications").glob("*.zip"))
       and (games / "DS" / "Mario Kart.nds").exists())
+# reprise après une coupure : les archives terminées sont gardées, le lot coupé est reconnu comme interrompu
+rl = pb.create([src("media/Emulation/Game Boy Advance"), src("media/Emulation/DS")], "zips")
+lot = pb.load_lot(rl["id"])
+real_write, calls = pb._write_zip, []
+
+
+def cut(*args, **kwargs):
+    calls.append(args[1])
+    if len(calls) == 2:
+        raise KeyboardInterrupt("coupure simulée")
+    return real_write(*args, **kwargs)
+
+
+pb._write_zip = cut
+try:
+    pb.build_zip(lot, announce="https://tracker.exemple/announce/CLE")
+except KeyboardInterrupt:
+    pass
+first = storage / "publications/Game Boy Advance.zip"
+stamp = first.stat().st_mtime_ns
+lot = pb.load_lot(rl["id"])
+lot["state"] = "preparing"                    # comme une tâche tuée pendant la préparation
+pb.store_lot(lot)
+healed = pb.lot_view(rl["id"])
+check("lot coupé : reconnu comme interrompu, avec de quoi reprendre", healed["state"] == "error" and "interrompue" in healed["error"]
+      and not healed["busy"] and not healed["complete"], healed["error"])
+check("lot coupé : aucune archive partielle laissée", not list((storage / "publications").glob("*.part")))
+pb._write_zip = real_write
+calls.clear()
+pb._write_zip = lambda *a, **k: calls.append(a[1]) or real_write(*a, **k)
+pb.build_zip(pb.load_lot(rl["id"]), announce="https://tracker.exemple/announce/CLE")
+pb._write_zip = real_write
+check("reprise : l'archive terminée n'est pas refaite, seule la suivante l'est", calls == ["/data/publications/DS.zip"]
+      and first.stat().st_mtime_ns == stamp and len(pb.load_lot(rl["id"])["prebuilt"]) == 2, calls)
+with pb._LotLock(rl["id"]):
+    lot = pb.load_lot(rl["id"]); lot["state"] = "preparing"; pb.store_lot(lot)
+    check("lot en cours (verrou tenu) : jamais marqué interrompu", pb._heal(pb.load_lot(rl["id"]))["state"] == "preparing")
+lot = pb.load_lot(rl["id"]); lot["state"] = "error"; pb.store_lot(lot)
+pb.forget(rl["id"])
+command = pb.detached_command("prepare", "20261216-101500-ab12", ["--no-seed"], "/var/lib/x/journal.log")
+check("tâche détachée : service systemd à part, journal dans le lot", command[:4] == ["systemd-run", "--quiet", "--collect", "--wait"]
+      and any(c.startswith("--unit=seedbox-publish-20261216-101500-ab12-prepare-") for c in command)
+      and "StandardOutput=append:/var/lib/x/journal.log" in command and command[-4:] == ["publish", "prepare", "20261216-101500-ab12", "--no-seed"], command)
+check("tâche détachée : étape inconnue refusée", fails(pb.detach, "forget", "20261216-101500-ab12") is not None)
+
 (storage / "media/Autre").mkdir()
 (storage / "media/Autre/DS").mkdir()
 (storage / "media/Autre/DS/x.nds").write_bytes(b"x" * 10)
@@ -452,6 +497,23 @@ else:
     check("publication sans mise en seed : rien ajouté à qBittorrent", zsent["published"] == 1 and len(qbit.added) == 3)
     pb.forget(zip_id)
     check("oubli d'un lot publié : l'archive partagée reste", (storage / "publications/Pack Bonus.zip").exists())
+    # reprise d'une création de torrents coupée : on complète, sans refaire ceux déjà créés
+    part_id = pb.create([src("media/movies/Bonus/Making.of.mkv"), src("media/movies/Bonus/Interview.mkv")])["id"]
+    creer = []
+
+    def cut_second(command):
+        if "--creer" in command:
+            creer.append(command)
+            if len(creer) == 2:
+                return 130, "interrompu"
+        return run_local(command)
+    fails(pb.prepare, part_id, runner=cut_second)
+    check("création coupée : une ligne gardée, lot incomplet", len(pb.load_lot(part_id)["items"]) == 1 and not pb.lot_view(part_id)["complete"])
+    creer.clear()
+    resumed = pb.prepare(part_id, runner=cut_second)
+    check("création reprise : seul le torrent manquant est créé", len(creer) == 1 and len(resumed["items"]) == 2 and resumed["state"] == "ready"
+          and [i["key"] for i in resumed["items"]] == ["i1", "i2"])
+    pb.forget(part_id)
     zips_id = pb.create([src("media/Emulation/Game Boy Advance"), src("media/Emulation/DS")], "zips")["id"]
     calls = []
     zprep = pb.prepare(zips_id, runner=lambda command: calls.append(command) or run_local(command))

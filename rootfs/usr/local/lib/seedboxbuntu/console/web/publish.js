@@ -164,7 +164,7 @@ async function savePubSettings(event) {
 //  Assistant : ouverture, étapes, navigation
 // ---------------------------------------------------------------------------------------------------------------
 function pubStepFor(lot) {
-  if (['draft', 'preparing', 'analysing'].includes(lot.state) || (lot.state === 'error' && !lot.items.length)) return 'prepare';
+  if (['draft', 'preparing', 'analysing'].includes(lot.state) || (lot.state === 'error' && !lot.complete)) return 'prepare';
   if (lot.state === 'sending' || lot.state === 'sent' || lot.published) return 'send';
   return 'review';
 }
@@ -478,9 +478,9 @@ function pubPrepareStep() {
         now && phase === 'zip' ? pubRate(progress) : null,
         now && progress.text && ['create', 'zip'].includes(phase) ? el('span', { class: 'muted small path no-i18n' }, ` · ${progress.text}`) : null);
     })),
-    failed ? el('div', { class: 'notice err' }, el('div', {}, el('strong', {}, 'La préparation a échoué'), el('div', {}, lot.error),
+    failed ? el('div', { class: 'notice err' }, el('div', {}, el('strong', {}, /interrompue/.test(lot.error) ? 'La préparation a été interrompue' : 'La préparation a échoué'), el('div', {}, lot.error),
       el('div', { class: 'row pub-gap' }, el('button', { class: 'btn sm', type: 'button', onclick: pubRetry }, 'Réessayer'),
-        lot.items.length ? null : el('button', { class: 'btn sm', type: 'button', onclick: pubRegroup }, 'Changer le regroupement'),
+        lot.items.length || lot.published ? null : el('button', { class: 'btn sm', type: 'button', onclick: pubRegroup }, 'Changer le regroupement'),
         el('button', { class: 'btn sm', type: 'button', onclick: () => drawer.open() }, 'Afficher le journal')))) : null,
     running ? el('div', { class: 'pub-ai' }, el('button', { class: 'btn', type: 'button', 'data-icon': 'clock', onclick: pubBackground }, 'Continuer en arrière-plan'),
       el('span', { class: 'muted small', role: 'status' }, 'La préparation continue sur le serveur : une notification vous prévient à la fin, et le lot se reprend depuis la page Publication.')) : null,
@@ -506,7 +506,8 @@ async function pubRegroup() {
 /** Débit et temps restant d'une étape qui avance en octets (archive). */
 function pubRate(progress) {
   const elapsed = (progress.at || 0) - (progress.started || 0);
-  if (!progress.done || elapsed < 3) return null;
+  // Avancement d'une version antérieure (sans heure de départ), ou relevé trop ancien : pas de débit plutôt qu'un débit faux
+  if (!progress.done || !progress.started || elapsed < 3 || elapsed > 7 * 86400 || Date.now() / 1000 - progress.at > 120) return null;
   const rate = progress.done / elapsed;
   const left = Math.max(0, (progress.total - progress.done) / rate);
   return el('span', { class: 'muted small' }, ` · ${fmtSize(rate)}/s · reste ${fmtDuration(left)}`);
